@@ -18,6 +18,7 @@ const nativeStreamCaptureScript = r'''
   }
   function emit(url, headers, body) {
     if (typeof body !== 'string' || !body.trimStart().startsWith('#EXTM3U')) return;
+    if (window.__veilRequireHlsMaster && !body.includes('#EXT-X-STREAM-INF:')) return;
     const absolute = new URL(url, location.href).href;
     if (seen.has(absolute)) return;
     seen.add(absolute);
@@ -36,7 +37,19 @@ const nativeStreamCaptureScript = r'''
     this.__veilUrl = String(url); this.__veilHeaders = {};
     this.addEventListener('load', function () {
       if (this.status < 200 || this.status >= 300) return;
-      try { emit(this.responseURL || this.__veilUrl, this.__veilHeaders, this.responseText); } catch (_) {}
+      try {
+        const mime = this.getResponseHeader('content-type') || '';
+        const url = this.responseURL || this.__veilUrl;
+        if (!this.responseType || this.responseType === 'text') {
+          emit(url, this.__veilHeaders, this.responseText);
+        } else if (/mpegurl/i.test(mime) || /\.m3u8(?:[?#]|$)/i.test(url)) {
+          if (this.responseType === 'arraybuffer' && this.response) {
+            emit(url, this.__veilHeaders, new TextDecoder().decode(this.response));
+          } else if (this.responseType === 'blob' && this.response) {
+            this.response.text().then(body=>emit(url,this.__veilHeaders,body)).catch(()=>{});
+          }
+        }
+      } catch (_) {}
     });
     return open.apply(this, arguments);
   };
@@ -54,7 +67,8 @@ const nativeStreamCaptureScript = r'''
     return originalFetch.apply(this, arguments).then(function (response) {
       const mime = response.headers.get('content-type') || '';
       if(response.ok && /\/subtitles\//i.test(url))response.clone().json().then(v=>collectSubtitles(v,0)).catch(()=>{});
-      if (response.ok && (/mpegurl/i.test(mime) || /\.m3u8|\/api\/playlist\//i.test(url))) {
+       if (response.ok && (/mpegurl/i.test(mime) || /\.m3u8|\/api\/playlist\//i.test(url) ||
+           (window.__veilRequireHlsMaster && /\/playlist(?:[/?]|$)/i.test(url)))) {
         response.clone().text().then(body=>emit(response.url || url, headers, body)).catch(()=>{});
       }
       return response;
@@ -67,15 +81,24 @@ const nativeStreamCaptureScript = r'''
     document.querySelectorAll('video').forEach(video=>{
       video.muted=true;
       const url=video.currentSrc||video.src;
-      if(/^https:\/\//.test(url) && /\.m3u8(?:[?#]|$)/i.test(url) && !seen.has(url) && window.flutter_inappwebview) {
+      // Safari may load HLS directly through <video>, bypassing fetch/XHR.
+      // VidRock's signed playlist URLs have no extension; Dart validates their body.
+       const extensionlessHls = (location.hostname === 'vidrock.net' || window.__veilRequireHlsMaster) &&
+        /^https:\/\//.test(url) && !/\.(mp4|webm|mov)(?:[?#]|$)/i.test(url);
+       if(/^https:\/\//.test(url) && (/\.m3u8(?:[?#]|$)/i.test(url) || extensionlessHls || window.__veilCaptureNativeMedia) && !seen.has(url) && window.flutter_inappwebview) {
         seen.add(url);
         window.flutter_inappwebview.callHandler('veilResolvedStream',{url,direct:true,referer:location.href,userAgent:navigator.userAgent,subtitles:Array.from(subtitles.values())});
       }
     });
     const gate=document.getElementById('bigPlay');
     if(gate && gate.getBoundingClientRect().width>0 && !gate.__veilClicked) {gate.__veilClicked=true;gate.click();}
+    if(window.__veilRequireHlsMaster || window.__veilCaptureNativeMedia) {
+      document.querySelectorAll('video').forEach(video=>{video.muted=true;video.play().catch(()=>{});});
+      const play=document.querySelector('.jw-icon-display, .vjs-big-play-button, button[aria-label="Play"]');
+      if(play && !play.__veilClicked) {play.__veilClicked=true;play.click();}
+    }
     document.querySelectorAll('track[src]').forEach(t=>collectSubtitles({url:t.src,label:t.label||t.srclang,language:t.srclang},0));
   }
-  setInterval(inspect,500);
+  setInterval(inspect,150);
 })();
 ''';

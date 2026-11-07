@@ -15,6 +15,110 @@ import 'package:video_player/video_player.dart' show VideoPlayer;
 import 'package:flutter/services.dart';
 
 void main() {
+  testWidgets(
+    'VixSrc source failure offers native retry without verification',
+    (tester) async {
+      final video = _VideoPlatform();
+      VideoPlayerPlatform.instance = video;
+      var resolutions = 0;
+      final failed = _Resolver(failure: true);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NativePlayerView(
+            entryUrl: Uri.parse('https://cinesrc.st/embed/movie/157336'),
+            title: 'Interstellar',
+            request: const PlaybackRequest(
+              item: ContentItem(
+                id: 'movie-157336',
+                remoteId: 157336,
+                title: 'Interstellar',
+                subtitle: '',
+                year: 2014,
+                genre: '',
+                type: 'Movie',
+                rating: 8,
+                palette: [Colors.black],
+                glyph: Icons.movie,
+                description: '',
+              ),
+              server: PlaybackServer.eight,
+              startPosition: Duration(minutes: 5),
+            ),
+            resolverFactory: () {
+              resolutions++;
+              if (resolutions == 1) return failed;
+              return _Resolver();
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('native-player-embedded-fallback')),
+        findsNothing,
+      );
+      expect(find.text('Verify VixSrc'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('native-player-verify-vixsrc')),
+        findsNothing,
+      );
+      expect(find.text('Unavailable stream.'), findsOneWidget);
+      expect(failed.disposed, isTrue);
+      expect(resolutions, 1);
+      await tester.tap(find.byKey(const ValueKey('native-player-retry')));
+      await tester.pumpAndSettle();
+      expect(resolutions, 2);
+      expect(find.byType(VideoPlayer), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+  testWidgets('Player 4 exposes native audio tab on supported platforms', (
+    tester,
+  ) async {
+    final platform = _VideoPlatform(audioSupported: true);
+    VideoPlayerPlatform.instance = platform;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NativePlayerView(
+          entryUrl: Uri.parse('https://cinesrc.st/embed/movie/157336'),
+          title: 'Interstellar',
+          request: const PlaybackRequest(
+            item: ContentItem(
+              id: 'movie-157336',
+              remoteId: 157336,
+              title: 'Interstellar',
+              subtitle: '',
+              year: 2014,
+              genre: '',
+              type: 'Movie',
+              rating: 8,
+              palette: [Colors.black],
+              glyph: Icons.movie,
+              description: '',
+            ),
+            server: PlaybackServer.eight,
+          ),
+          resolverFactory: () => _Resolver(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('native-player-server-8')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('native-player-quality')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Audio'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('native-audio-track-eng')),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
   for (final rotateBeforeReady in [true, false]) {
     testWidgets('first-open rotation keeps video and controls aligned '
         '(rotate before ready: $rotateBeforeReady)', (tester) async {
@@ -152,6 +256,23 @@ void main() {
       'https://cdn.test/movie/720.m3u8',
     );
   });
+
+  test(
+    'VidRock startup can choose a lower AVC rendition with extensionless URLs',
+    () {
+      final master = Uri.parse('https://cdn.example/master-token');
+      const playlist =
+          '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=770155,RESOLUTION=640x360,CODECS="avc1.42c01e,mp4a.40.2"\nlow-token\n#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720,CODECS="avc1.64001f,mp4a.40.2"\nhigh-token';
+      expect(
+        preferredNativeHlsUrl(master, playlist, maxHeight: 360),
+        Uri.parse('https://cdn.example/low-token'),
+      );
+      expect(parseHlsQualities(master, playlist).map((q) => q.height), [
+        360,
+        720,
+      ]);
+    },
+  );
 
   test(
     'metadata retains qualities and subtitle groups without detaching audio',
@@ -747,8 +868,20 @@ class _UnnamedCatalog extends EpisodeRepository {
 }
 
 class _VideoPlatform extends VideoPlayerPlatform {
-  _VideoPlatform({this.onCreate});
+  _VideoPlatform({this.onCreate, this.audioSupported = false});
   final VoidCallback? onCreate;
+  final bool audioSupported;
+  @override
+  bool isAudioTrackSupportAvailable() => audioSupported;
+  @override
+  Future<List<VideoAudioTrack>> getAudioTracks(int id) async => [
+    const VideoAudioTrack(
+      id: 'eng',
+      label: 'English',
+      language: 'eng',
+      isSelected: true,
+    ),
+  ];
   final events = StreamController<VideoEvent>.broadcast();
   DataSource? source;
   VideoViewType? viewType;

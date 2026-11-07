@@ -13,6 +13,11 @@ class DetailPlaybackServerSheet extends StatelessWidget {
     required this.onServerFour,
     this.onServerFive,
     this.onServerSix,
+    this.onServerSeven,
+    this.onServerEight,
+    this.onServerNine,
+    this.onServerTen,
+    this.onServerEleven,
   });
 
   final String title;
@@ -23,6 +28,11 @@ class DetailPlaybackServerSheet extends StatelessWidget {
   final VoidCallback onServerFour;
   final VoidCallback? onServerFive;
   final VoidCallback? onServerSix;
+  final VoidCallback? onServerSeven;
+  final VoidCallback? onServerEight;
+  final VoidCallback? onServerNine;
+  final VoidCallback? onServerTen;
+  final VoidCallback? onServerEleven;
 
   @override
   Widget build(BuildContext context) {
@@ -112,6 +122,41 @@ class DetailPlaybackServerSheet extends StatelessWidget {
                     onTap: kIsWeb ? null : onServerSix!,
                   ),
                 ],
+                if (onServerSeven != null) ...[
+                  const SizedBox(height: 10),
+                  _ServerButton(
+                    key: const ValueKey('playback-server-7'),
+                    icon: Icons.play_arrow_rounded,
+                    title: 'Player 3',
+                    onTap: onServerSeven!,
+                  ),
+                ],
+                if (onServerEight != null) ...[
+                  const SizedBox(height: 10),
+                  _ServerButton(
+                    key: const ValueKey('playback-server-8'),
+                    icon: Icons.play_arrow_rounded,
+                    title: kIsWeb
+                        ? 'Player 4 · Unavailable on web'
+                        : 'Player 4',
+                    onTap: kIsWeb ? null : onServerEight!,
+                  ),
+                ],
+                for (final entry in [
+                  (9, 5, onServerNine),
+                  (10, 6, onServerTen),
+                  (11, 7, onServerEleven),
+                ])
+                  if (entry.$3 != null) ...[
+                    const SizedBox(height: 10),
+                    _ServerButton(
+                      key: ValueKey('playback-server-${entry.$1}'),
+                      icon: Icons.play_arrow_rounded,
+                      title:
+                          'Player ${entry.$2}${kIsWeb ? ' · Unavailable on web' : ''}',
+                      onTap: kIsWeb ? null : entry.$3!,
+                    ),
+                  ],
               ],
             ),
           ),

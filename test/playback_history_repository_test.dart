@@ -16,6 +16,32 @@ import 'package:veil/src/shared/models/content_item.dart';
 import 'package:veil/src/shared/models/playback_request.dart';
 
 void main() {
+  for (final server in [
+    PlaybackServer.nine,
+    PlaybackServer.ten,
+    PlaybackServer.eleven,
+  ]) {
+    test('$server preserves episode and native resume identity', () async {
+      final repository = PlaybackHistoryRepository();
+      await repository.record(
+        'regional-user',
+        PlaybackRequest(
+          item: _tv,
+          server: server,
+          season: 2,
+          episode: 3,
+          startPosition: const Duration(minutes: 4),
+        ),
+      );
+      final entry = repository.load('regional-user').single;
+      final restored = PlaybackHistoryEntry.fromJson(entry.toJson());
+      expect(restored.canResume, isTrue);
+      expect(restored.toRequest().server, server);
+      expect(restored.toRequest().season, 2);
+      expect(restored.toRequest().episode, 3);
+      expect(restored.toRequest().startPosition, const Duration(minutes: 4));
+    });
+  }
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await LocalStorage.init();
@@ -65,6 +91,48 @@ void main() {
     expect(request.server, PlaybackServer.four);
     expect(request.season, 1);
     expect(request.episode, 1);
+  });
+
+  test('Player 3 persists provider, episode, and resume position', () async {
+    final repository = PlaybackHistoryRepository();
+    await repository.record(
+      'vidrock-user',
+      const PlaybackRequest(
+        item: _tv,
+        server: PlaybackServer.seven,
+        season: 2,
+        episode: 3,
+        startPosition: Duration(minutes: 4),
+      ),
+    );
+    final entry = repository.load('vidrock-user').single;
+    expect(entry.canResume, isTrue);
+    final request = entry.toRequest();
+    expect(request.server, PlaybackServer.seven);
+    expect(request.season, 2);
+    expect(request.episode, 3);
+    expect(request.startPosition, const Duration(minutes: 4));
+  });
+
+  test('Player 4 persists VixSrc episode and resume position', () async {
+    final repository = PlaybackHistoryRepository();
+    await repository.record(
+      'vixsrc-user',
+      const PlaybackRequest(
+        item: _tv,
+        server: PlaybackServer.eight,
+        season: 2,
+        episode: 3,
+        startPosition: Duration(minutes: 4),
+      ),
+    );
+    final entry = repository.load('vixsrc-user').single;
+    expect(entry.canResume, isTrue);
+    final restored = PlaybackHistoryEntry.fromJson(entry.toJson()).toRequest();
+    expect(restored.server, PlaybackServer.eight);
+    expect(restored.season, 2);
+    expect(restored.episode, 3);
+    expect(restored.startPosition, const Duration(minutes: 4));
   });
 
   test('parsed season and episode are clamped to one', () {

@@ -1,5 +1,41 @@
 # Player 1 custom web playback
 
+## Player 3 / VidRock (2026-10-17)
+
+Mobile Player 3 now uses the authenticated backend with `provider: vidrock`.
+Provider cache identities include the provider, so CineSrc and VidRock cannot
+reuse each other's resolved source. Web Player 3 retains its embedded player.
+Native failure still offers the explicit same-provider embedded fallback.
+
+VidRock media handling differs from CineSrc:
+- At most three attempts per resource, with 15-second attempt deadlines and
+  250/750 ms backoff. Permanent 403/404 responses are not retried.
+- Buffer at most 8 MiB per response before sending it. Validate playlists and
+  reject HTML/JSON error documents even when returned with HTTP 200.
+- Detect MPEG-TS bytes despite the provider's incorrect `text/html` MIME.
+- Preserve upstream partial responses; synthesize correct 206/Content-Range
+  responses when the worker ignores a requested range and supplies the full body.
+- Bound the session-isolated cache to 24 MiB / 96 entries / 60 seconds. Coalesce
+  duplicate loads and prefetch the next three registered segments. Background
+  work starts only below four active loads, with eight total loads maximum.
+- Session DELETE/expiry cancels pending loads and removes cached media.
+- Logs contain resource kind, status, bytes and timing, never capability URLs.
+
+Dart validates the backend playlist before native handoff and initially chooses
+an AVC rendition up to 360p when available. Quality choices remain available.
+Player 3's initialization/seek timeouts allow bounded backend recovery. Backend
+sessions are released on cancellation, retry, episode switch, and player close.
+
+Verification: 15 backend tests passed locally and on the VPS. A live authenticated
+iOS simulator test played The Polygamist S01E01 (26:24), sought to 45 seconds, and
+advanced beyond 47 seconds with no player error. Seek recovery took about 30
+seconds in that run; this is not a guarantee of low latency or provider uptime.
+The test runner can uninstall the simulator app after completion; use normal
+`flutter run -t integration_test/vidrock_native_test.dart` to preserve test login.
+
+Deployment backup: `/opt/veil-player-backup-20261017`. Candidate files remain in
+`/opt/veil-player3-candidate-20261017`; these are not a second running service.
+
 ## Deployment
 
 - Flutter site: https://veil-12353.web.app

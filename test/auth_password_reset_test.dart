@@ -34,7 +34,7 @@ void main() {
       resolveInitialAppLocation(
         skipOnboarding: false,
         currentUri: Uri.parse(
-          'https://veil.vexellab.com/#access_token=token&type=recovery',
+          'https://veil.is-live.dev/#access_token=token&type=recovery',
         ),
       ),
       RoutePaths.resetPassword,
@@ -43,7 +43,7 @@ void main() {
       resolveInitialAppLocation(
         skipOnboarding: true,
         currentUri: Uri.parse(
-          'https://veil.vexellab.com/?code=abc&type=recovery',
+          'https://veil.is-live.dev/?code=abc&type=recovery',
         ),
       ),
       RoutePaths.resetPassword,
@@ -52,7 +52,7 @@ void main() {
 
   test('expired reset links route to reset page with friendly error', () {
     final expiredLinkUri = Uri.parse(
-      'https://veil.vexellab.com/'
+      'https://veil.is-live.dev/'
       '#error=access_denied&error_code=otp_expired&'
       'error_description=Email+link+is+invalid+or+has+expired',
     );
@@ -74,7 +74,7 @@ void main() {
     final expiredLinkRouter = createRouter(
       skipOnboarding: false,
       initialUri: Uri.parse(
-        'https://veil.vexellab.com/'
+        'https://veil.is-live.dev/'
         '#error=access_denied&error_code=otp_expired&'
         'error_description=Email+link+is+invalid+or+has+expired',
       ),
@@ -83,7 +83,7 @@ void main() {
 
     final regularRouter = createRouter(
       skipOnboarding: false,
-      initialUri: Uri.parse('https://veil.vexellab.com/'),
+      initialUri: Uri.parse('https://veil.is-live.dev/'),
     );
     addTearDown(regularRouter.dispose);
 
@@ -111,9 +111,9 @@ void main() {
   test('password reset redirect uses current web origin by default', () {
     expect(
       AppEnvironment.passwordResetRedirectUrlFor(
-        Uri.parse('https://veil.vexellab.com/profile'),
+        Uri.parse('https://veil.is-live.dev/profile'),
       ),
-      'https://veil.vexellab.com/reset-password',
+      'https://veil.is-live.dev/reset-password',
     );
   });
 

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:veil/src/features/detail/utils/playback_entry_url.dart';
 import 'package:veil/src/shared/models/playback_request.dart';
 
@@ -19,7 +20,10 @@ class PlaybackTarget {
   final bool nativePlayback;
 }
 
-PlaybackTarget? playbackTargetFor(PlaybackRequest request) {
+PlaybackTarget? playbackTargetFor(
+  PlaybackRequest request, {
+  bool isWeb = kIsWeb,
+}) {
   final item = request.item;
 
   switch (request.server) {
@@ -65,8 +69,25 @@ PlaybackTarget? playbackTargetFor(PlaybackRequest request) {
       return PlaybackTarget(url: url, forceEmbedded: true, loadAsPage: true);
     case PlaybackServer.five:
     case PlaybackServer.six:
+    case PlaybackServer.seven:
+    case PlaybackServer.eight:
+    case PlaybackServer.nine:
+    case PlaybackServer.ten:
+    case PlaybackServer.eleven:
       final tmdbId = item.remoteId;
       if (tmdbId == null || tmdbId <= 0) return null;
+      if (request.server == PlaybackServer.seven && isWeb) {
+        return PlaybackTarget(
+          url: vidrockPlaybackUrl(
+            tmdbId: tmdbId,
+            contentType: item.type,
+            season: request.safeSeason,
+            episode: request.safeEpisode,
+          )!,
+          forceEmbedded: true,
+          loadAsPage: true,
+        );
+      }
       return PlaybackTarget(
         url: cinesrcPlaybackUrl(
           tmdbId: tmdbId,

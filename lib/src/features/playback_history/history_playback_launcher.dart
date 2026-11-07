@@ -13,7 +13,12 @@ Future<bool> launchHistoryPlayback(
   PlaybackRequestLauncher playerLauncher = launchPlaybackRequest,
 }) async {
   if (request.server != PlaybackServer.five &&
-      request.server != PlaybackServer.six) {
+      request.server != PlaybackServer.six &&
+      request.server != PlaybackServer.seven &&
+      request.server != PlaybackServer.eight &&
+      request.server != PlaybackServer.nine &&
+      request.server != PlaybackServer.ten &&
+      request.server != PlaybackServer.eleven) {
     return false;
   }
   if (playbackTargetFor(request) == null) return false;

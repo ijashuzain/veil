@@ -141,6 +141,13 @@ abstract class StreamResolver {
 
 /// Never accept a blob locator, HTML response, or arbitrary local destination.
 bool isUsableHlsCandidate(Uri url, String playlist) {
+  if (!isPublicMediaUrl(url)) return false;
+  final body = playlist.trimLeft();
+  return body.startsWith('#EXTM3U') &&
+      (body.contains('#EXT-X-STREAM-INF') || body.contains('#EXTINF'));
+}
+
+bool isPublicMediaUrl(Uri url) {
   if (url.scheme != 'https' || url.userInfo.isNotEmpty || url.host.isEmpty) {
     return false;
   }
@@ -151,14 +158,12 @@ bool isUsableHlsCandidate(Uri url, String playlist) {
       RegExp(r'^\d+\.\d+\.\d+\.\d+$').hasMatch(host)) {
     return false;
   }
-  final body = playlist.trimLeft();
-  return body.startsWith('#EXTM3U') &&
-      (body.contains('#EXT-X-STREAM-INF') || body.contains('#EXTINF'));
+  return true;
 }
 
 /// Start with a conservative AVC rendition when a master advertises one.
 /// This avoids choosing a 4K/HEVC source on devices without that decoder.
-Uri preferredNativeHlsUrl(Uri master, String playlist) {
+Uri preferredNativeHlsUrl(Uri master, String playlist, {int maxHeight = 720}) {
   if (playlist.contains('#EXT-X-MEDIA:')) return master;
   final variants =
       <({Uri url, int height, int bandwidth, bool avc, bool unspecified})>[];
@@ -191,7 +196,7 @@ Uri preferredNativeHlsUrl(Uri master, String playlist) {
             (variant) =>
                 (variant.avc || variant.unspecified) &&
                 variant.height > 0 &&
-                variant.height <= 720,
+                variant.height <= maxHeight,
           )
           .toList()
         ..sort((a, b) => b.bandwidth.compareTo(a.bandwidth));

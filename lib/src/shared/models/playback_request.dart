@@ -1,6 +1,18 @@
 import 'package:veil/src/shared/models/content_item.dart';
 
-enum PlaybackServer { one, two, three, four, five, six }
+enum PlaybackServer {
+  one,
+  two,
+  three,
+  four,
+  five,
+  six,
+  seven,
+  eight,
+  nine,
+  ten,
+  eleven,
+}
 
 class PlaybackRequest {
   const PlaybackRequest({

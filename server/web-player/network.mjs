@@ -17,14 +17,16 @@ export async function publicTarget(raw) {
   return { url, address: addresses.find(a => a.family === 4) ?? addresses[0] };
 }
 
-export async function upstream(raw, headers = {}, redirects = 0, credentialOrigin = new URL(raw).origin) {
+export async function upstream(raw, headers = {}, redirects = 0, credentialOrigin = new URL(raw).origin, signal) {
+  signal?.throwIfAborted();
   const { url, address } = await publicTarget(raw);
+  signal?.throwIfAborted();
   const safeHeaders = { ...headers, 'accept-encoding': 'identity' };
   if (url.origin !== credentialOrigin) { delete safeHeaders.cookie; delete safeHeaders.authorization; }
   // Pin the validated DNS answer for the TLS connection (DNS rebinding defense).
   const response = await new Promise((resolve, reject) => {
     const request = https.get(url, {
-      headers: safeHeaders, agent: false,
+      headers: safeHeaders, agent: false, signal,
       lookup: (_host, options, callback) => options.all
         ? callback(null, [address]) : callback(null, address.address, address.family),
     }, resolve);
@@ -34,7 +36,7 @@ export async function upstream(raw, headers = {}, redirects = 0, credentialOrigi
   if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
     response.destroy();
     if (redirects >= 3 || !response.headers.location) throw new Error('Invalid media redirect');
-    return upstream(new URL(response.headers.location, url).href, safeHeaders, redirects + 1, credentialOrigin);
+    return upstream(new URL(response.headers.location, url).href, safeHeaders, redirects + 1, credentialOrigin, signal);
   }
   return { response, url };
 }
@@ -49,9 +51,18 @@ export async function readLimited(stream, limit = 4 * 1024 * 1024) {
 }
 export function rewritePlaylist(body, base, register) {
   if (!body.trimStart().startsWith('#EXTM3U')) throw new Error('Invalid playlist');
+  let variant = false;
   return body.split('\n').map(line => {
     if (!line.trim()) return line;
-    const rewrite = path => register(new URL(path, base).href);
-    return line.startsWith('#') ? line.replace(/URI="([^"]+)"/g, (_, uri) => `URI="${rewrite(uri)}"`) : rewrite(line.trim());
+    const trimmed = line.trim();
+    const rewrite = (path, kind = 'media') => register(new URL(path, base).href, kind);
+    if (trimmed.startsWith('#')) {
+      if (trimmed.startsWith('#EXT-X-STREAM-INF:')) variant = true;
+      const kind = /^#EXT-X-(MEDIA|I-FRAME-STREAM-INF):/.test(trimmed) ? 'playlist' : 'media';
+      return line.replace(/URI="([^"]+)"/g, (_, uri) => `URI="${rewrite(uri, kind)}"`);
+    }
+    const rewritten = rewrite(trimmed, variant ? 'playlist' : 'media');
+    variant = false;
+    return rewritten;
   }).join('\n');
 }
