@@ -1,6 +1,11 @@
 class AppEnvironment {
   const AppEnvironment._();
 
+  static const vixsrcBaseUrl = String.fromEnvironment(
+    'VIXSRC_BASE_URL',
+    defaultValue: 'https://vixsrc.to',
+  );
+
   static const privacyPolicyUrl =
       'https://www.vexellab.com/veil/privacy-policy/';
 
@@ -129,7 +134,7 @@ class AppEnvironment {
   );
 
   static const _fallbackPasswordResetRedirectUrl =
-      'https://veil-12353.web.app/reset-password';
+      'https://veil.is-live.dev/reset-password';
 
   static const _passwordResetPath = '/reset-password';
 

@@ -5,9 +5,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:http/http.dart' as http;
+import 'package:veil/src/core/config/app_environment.dart';
 import 'package:veil/src/features/embeded_player/utils/playback_webview_policy.dart';
 import 'package:veil/src/features/native_player/models/resolved_stream.dart';
 import 'package:veil/src/features/native_player/utils/stream_capture_script.dart';
+import 'package:veil/src/features/native_player/repository/direct_media_probe.dart';
 
 class CineSrcStreamResolver implements StreamResolver {
   static final _recent = <Uri, ResolvedStream>{};
@@ -36,6 +38,10 @@ class CineSrcStreamResolver implements StreamResolver {
       'vidsrc': 'vsembed.ru',
       'cinejoy': 'cinejoy.pk',
       'vidlink': 'vidlink.pro',
+      'vidrock': 'vidrock.net',
+      'vixsrc': Uri.parse(AppEnvironment.vixsrcBaseUrl).host,
+      'vidnest': 'vidnest.fun',
+      'vidzee': 'player.vidzee.wtf',
     }[provider];
     if (entryUrl.scheme != 'https' || entryUrl.host != expectedHost) {
       throw const StreamResolutionException('Unsupported stream provider.');
@@ -43,7 +49,7 @@ class CineSrcStreamResolver implements StreamResolver {
     final cached = _recent[entryUrl];
     if (cached != null &&
         DateTime.now().difference(cached.resolvedAt) <
-            const Duration(seconds: 60)) {
+            const Duration(seconds: 120)) {
       return cached;
     }
     final result = _result = Completer<ResolvedStream>();
@@ -70,6 +76,8 @@ class CineSrcStreamResolver implements StreamResolver {
         ),
       ),
       initialSettings: InAppWebViewSettings(
+        incognito: false,
+        cacheEnabled: true,
         javaScriptEnabled: true,
         mediaPlaybackRequiresUserGesture: false,
         allowsInlineMediaPlayback: true,
@@ -104,7 +112,11 @@ class CineSrcStreamResolver implements StreamResolver {
       ),
       initialUserScripts: UnmodifiableListView([
         UserScript(
-          source: nativeStreamCaptureScript,
+          source: provider == 'vixsrc'
+              ? 'window.__veilRequireHlsMaster = true;\n$nativeStreamCaptureScript'
+              : {'vidnest', 'vidzee'}.contains(provider)
+              ? 'window.__veilCaptureNativeMedia = true;\n$nativeStreamCaptureScript'
+              : nativeStreamCaptureScript,
           injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
           forMainFrameOnly: false,
         ),
@@ -122,17 +134,49 @@ class CineSrcStreamResolver implements StreamResolver {
             }
             final data = Map<String, dynamic>.from(args.first as Map);
             final url = Uri.tryParse(data['url'] as String? ?? '');
+            var format = NativeStreamFormat.hls;
+            if (url != null &&
+                data['direct'] == true &&
+                {'vidnest', 'vidzee'}.contains(provider)) {
+              try {
+                final media = await probeDirectMedia(_client, url, {
+                  ...providerSessionHeaders(
+                    entryUrl,
+                    data['referer']?.toString(),
+                  ),
+                  'User-Agent': data['userAgent']?.toString() ?? '',
+                }).timeout(const Duration(seconds: 10));
+                if (media == null) return null;
+                format = media.format;
+                data['playlist'] = media.playlist;
+                data['direct'] = false;
+              } catch (_) {
+                return null;
+              }
+              if (_disposed || _accepting || result.isCompleted) return null;
+            }
             if (url != null &&
                 data['direct'] == true &&
                 isUsableHlsCandidate(url, '#EXTM3U\n#EXTINF:1\nx.ts')) {
               try {
+                final sessionCookies = provider == 'vixsrc'
+                    ? await CookieManager.instance().getCookies(
+                        url: WebUri.uri(url),
+                      )
+                    : <Cookie>[];
                 final response = await _client
                     .get(
                       url,
                       headers: {
-                        'Referer':
-                            data['referer']?.toString() ?? entryUrl.toString(),
+                        ...providerSessionHeaders(
+                          entryUrl,
+                          data['referer']?.toString(),
+                        ),
                         'User-Agent': data['userAgent']?.toString() ?? '',
+                        if (sessionCookies.isNotEmpty)
+                          'Cookie': sessionCookies
+                              .map((cookie) => '${cookie.name}=${cookie.value}')
+                              .join('; '),
                       },
                     )
                     .timeout(const Duration(seconds: 6));
@@ -145,19 +189,34 @@ class CineSrcStreamResolver implements StreamResolver {
               if (_disposed || _accepting || result.isCompleted) return null;
             }
             if (url == null ||
-                !isUsableHlsCandidate(url, data['playlist'] as String? ?? '')) {
+                !isPublicMediaUrl(url) ||
+                (format == NativeStreamFormat.hls &&
+                    !isUsableHlsCandidate(
+                      url,
+                      data['playlist'] as String? ?? '',
+                    ))) {
+              return null;
+            }
+            // An early child playlist loses the master's alternate audio groups.
+            if (provider == 'vixsrc' &&
+                !(data['playlist'] as String).contains('#EXT-X-STREAM-INF:')) {
               return null;
             }
             _accepting = true;
             try {
-              final nativeUrl = preferredNativeHlsUrl(
-                url,
-                data['playlist'] as String,
-              );
-              if (!isUsableHlsCandidate(
-                nativeUrl,
-                data['playlist'] as String,
-              )) {
+              final nativeUrl =
+                  provider == 'vixsrc' || format == NativeStreamFormat.mp4
+                  ? url
+                  : preferredNativeHlsUrl(
+                      url,
+                      data['playlist'] as String,
+                      maxHeight: provider == 'vidrock' ? 360 : 720,
+                    );
+              if (format == NativeStreamFormat.hls &&
+                  !isUsableHlsCandidate(
+                    nativeUrl,
+                    data['playlist'] as String,
+                  )) {
                 throw const StreamResolutionException(
                   'Unsupported stream rendition.',
                 );
@@ -176,8 +235,9 @@ class CineSrcStreamResolver implements StreamResolver {
                   }
                 }
               }
-              headers['Referer'] =
-                  data['referer'] as String? ?? entryUrl.toString();
+              headers.addAll(
+                providerSessionHeaders(entryUrl, data['referer'] as String?),
+              );
               headers['User-Agent'] = data['userAgent'] as String? ?? '';
               final cookies = await CookieManager.instance().getCookies(
                 url: WebUri.uri(nativeUrl),
@@ -186,6 +246,31 @@ class CineSrcStreamResolver implements StreamResolver {
                 headers['Cookie'] = cookies
                     .map((cookie) => '${cookie.name}=${cookie.value}')
                     .join('; ');
+              }
+              if (provider == 'vidrock') {
+                var valid = false;
+                for (var attempt = 0; attempt < 3 && !_disposed; attempt++) {
+                  try {
+                    final response = await _client
+                        .get(nativeUrl, headers: headers)
+                        .timeout(const Duration(seconds: 10));
+                    valid =
+                        response.statusCode == 200 &&
+                        isUsableHlsCandidate(nativeUrl, response.body);
+                    if (valid ||
+                        response.statusCode == 403 ||
+                        response.statusCode == 404) {
+                      break;
+                    }
+                  } catch (_) {
+                    if (_disposed) break;
+                  }
+                }
+                if (!valid) {
+                  throw const StreamResolutionException(
+                    'VidRock stream is unavailable. Retry or use the embedded player.',
+                  );
+                }
               }
               if (!_disposed && !result.isCompleted) {
                 final subtitles = parseHlsSubtitles(
@@ -211,10 +296,10 @@ class CineSrcStreamResolver implements StreamResolver {
                 result.complete(
                   ResolvedStream(
                     url: nativeUrl,
-                    format: NativeStreamFormat.hls,
+                    format: format,
                     headers: headers,
                     resolvedAt: DateTime.now(),
-                    masterUrl: url,
+                    masterUrl: format == NativeStreamFormat.hls ? url : null,
                     qualities: parseHlsQualities(
                       url,
                       data['playlist'] as String,
@@ -300,8 +385,10 @@ class CineSrcStreamResolver implements StreamResolver {
       );
       final stream = await result.future.timeout(
         timeout,
-        onTimeout: () => throw const StreamResolutionException(
-          'Stream resolution timed out.',
+        onTimeout: () => throw StreamResolutionException(
+          provider == 'vixsrc'
+              ? 'No playable VixSrc source was resolved. Retry or select another player.'
+              : 'Stream resolution timed out.',
         ),
       );
       if (!_disposed) {
@@ -341,3 +428,10 @@ class CineSrcStreamResolver implements StreamResolver {
     await _closeWebView();
   }
 }
+
+/// Match the browser's cross-origin request context during native handoff.
+/// VidRock's CDN returns 404 when its Origin/Referer pair is missing.
+Map<String, String> providerSessionHeaders(Uri entryUrl, String? referer) =>
+    {'vidrock.net', 'vidnest.fun', 'player.vidzee.wtf'}.contains(entryUrl.host)
+    ? {'Origin': entryUrl.origin, 'Referer': '${entryUrl.origin}/'}
+    : {'Referer': referer ?? entryUrl.toString()};

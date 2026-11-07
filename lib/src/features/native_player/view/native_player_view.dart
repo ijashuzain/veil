@@ -13,6 +13,7 @@ import 'package:veil/src/features/native_player/utils/playback_intent.dart';
 import 'package:veil/src/features/native_player/repository/subtitle_repository.dart';
 import 'package:veil/src/features/native_player/view/episode_panel.dart';
 import 'package:veil/src/features/native_player/view/player_controls.dart';
+import 'package:veil/src/features/native_player/view/audio_track_panel.dart';
 import 'package:veil/src/features/native_player/view/player_control_glyph.dart';
 import 'package:veil/src/features/native_player/repository/episode_repository.dart';
 import 'package:veil/src/features/native_player/utils/language_labels.dart';
@@ -114,10 +115,24 @@ class _NativePlayerViewState extends State<NativePlayerView>
   // misapply FittedBox transforms/clipping during the first fullscreen rotation.
   VideoViewType get _videoViewType =>
       kIsWeb ? VideoViewType.platformView : VideoViewType.textureView;
-  NativeProvider get _provider => _request?.server == PlaybackServer.six
-      ? NativeProvider.vidsrc
-      : NativeProvider.cinesrc;
-  int get _serverNumber => _request?.server == PlaybackServer.six ? 6 : 5;
+  NativeProvider get _provider => switch (_request?.server) {
+    PlaybackServer.six => NativeProvider.vidsrc,
+    PlaybackServer.seven => NativeProvider.vidrock,
+    PlaybackServer.eight => NativeProvider.vixsrc,
+    PlaybackServer.nine => NativeProvider.moviebox,
+    PlaybackServer.ten => NativeProvider.vidnest,
+    PlaybackServer.eleven => NativeProvider.vidzee,
+    _ => NativeProvider.cinesrc,
+  };
+  int get _serverNumber => switch (_request?.server) {
+    PlaybackServer.six => 6,
+    PlaybackServer.seven => 7,
+    PlaybackServer.eight => 8,
+    PlaybackServer.nine => 9,
+    PlaybackServer.ten => 10,
+    PlaybackServer.eleven => 11,
+    _ => 5,
+  };
 
   @override
   void initState() {
@@ -157,8 +172,10 @@ class _NativePlayerViewState extends State<NativePlayerView>
     _completedRecorded = false;
     final previousResolver = _resolver;
     final previousController = _controller;
+    final previousStream = _stream;
     _resolver = null;
     _controller = null;
+    _stream = null;
     if (mounted) {
       setState(() {
         _loading = true;
@@ -169,6 +186,7 @@ class _NativePlayerViewState extends State<NativePlayerView>
     await previousResolver?.dispose();
     previousController?.removeListener(_onVideoChanged);
     await previousController?.dispose();
+    await WebStreamResolver.release(previousStream);
     if (!mounted || generation != _generation) return;
     if ((kIsWeb && _provider != NativeProvider.cinesrc) ||
         (!kIsWeb &&
@@ -177,17 +195,19 @@ class _NativePlayerViewState extends State<NativePlayerView>
       setState(() {
         _loading = false;
         _error = kIsWeb
-            ? 'Player 2 is currently unavailable on web. Please select Player 1.'
+            ? 'Player ${_serverNumber - 4} is currently unavailable on web. Please select Player 1.'
             : 'Native playback is available on Android and iOS. Use the embedded player on this platform.';
       });
       return;
     }
     final resolver = _resolver =
         widget.resolverFactory?.call() ??
-        (kIsWeb
-            ? WebStreamResolver()
+        (kIsWeb || _provider == NativeProvider.vidrock
+            ? WebStreamResolver(provider: _provider.name)
             : ProviderStreamResolver(
                 providers: [_provider],
+                title: _request?.item.title ?? widget.title,
+                year: _request?.item.year ?? 0,
                 onAttempt: (provider) {
                   if (mounted) setState(() => _stage = 'Resolving stream…');
                 },
@@ -197,9 +217,9 @@ class _NativePlayerViewState extends State<NativePlayerView>
       final stream = await resolver.resolve(_entryUrl);
       // Even injected resolvers must obey the browser-free handoff contract.
       await resolver.dispose();
-      if (!mounted || generation != _generation) return;
-      if (kIsWeb && _stream?.url != stream.url) {
-        unawaited(WebStreamResolver.release(_stream));
+      if (!mounted || generation != _generation) {
+        await WebStreamResolver.release(stream);
+        return;
       }
       _stream = stream;
       _subtitleTracks = stream.subtitles;
@@ -233,11 +253,17 @@ class _NativePlayerViewState extends State<NativePlayerView>
       _intent = _createIntent(controller);
       controller.addListener(_onVideoChanged);
       setState(() {});
-      await controller.initialize().timeout(const Duration(seconds: 25));
+      await controller.initialize().timeout(
+        Duration(seconds: _provider == NativeProvider.vidrock ? 60 : 25),
+      );
       if (!mounted || generation != _generation) return;
       await controller.setVolume(_volume);
       if (position > Duration.zero) {
-        await controller.seekTo(position).timeout(const Duration(seconds: 15));
+        await controller
+            .seekTo(position)
+            .timeout(
+              Duration(seconds: _provider == NativeProvider.vidrock ? 60 : 15),
+            );
       }
       try {
         await controller.play();
@@ -385,6 +411,9 @@ class _NativePlayerViewState extends State<NativePlayerView>
       } catch (_) {}
       await controller.dispose();
     }
+    final stream = _stream;
+    _stream = null;
+    await WebStreamResolver.release(stream);
   }
 
   Future<void> _close() async {
@@ -479,7 +508,9 @@ class _NativePlayerViewState extends State<NativePlayerView>
     final next = VideoPlayerController.networkUrl(
       selected.$2,
       httpHeaders: stream.headers,
-      formatHint: VideoFormat.hls,
+      formatHint: stream.format == NativeStreamFormat.hls
+          ? VideoFormat.hls
+          : VideoFormat.other,
       viewType: _videoViewType,
     );
     if (!mounted || generation != _generation) {
@@ -530,6 +561,9 @@ class _NativePlayerViewState extends State<NativePlayerView>
 
   PlaybackIntent _createIntent(VideoPlayerController controller) =>
       PlaybackIntent(
+        seekTimeout: Duration(
+          seconds: _provider == NativeProvider.vidrock ? 60 : 15,
+        ),
         play: controller.play,
         pause: controller.pause,
         seek: controller.seekTo,
@@ -643,7 +677,6 @@ class _NativePlayerViewState extends State<NativePlayerView>
     );
     ++_subtitleGeneration;
     _subtitle = null;
-    _stream = null;
     _episodeName = selected.name;
     ++_episodeLoad;
     widget.onEpisodeChanged?.call(next);
@@ -801,6 +834,8 @@ class _NativePlayerViewState extends State<NativePlayerView>
 
   Widget _trackPanel() {
     final stream = _stream;
+    final controller = _controller;
+    final supportsAudio = controller?.isAudioTrackSupportAvailable() ?? false;
     final groups = <String, List<StreamSubtitle>>{};
     for (final track in _subtitleTracks) {
       final language = subtitleLanguageLabel(
@@ -825,7 +860,7 @@ class _NativePlayerViewState extends State<NativePlayerView>
             padding: const EdgeInsets.fromLTRB(10, 8, 4, 6),
             child: Row(
               children: [
-                for (var i = 0; i < 2; i++)
+                for (var i = 0; i < (supportsAudio ? 3 : 2); i++)
                   Expanded(
                     child: GestureDetector(
                       key: ValueKey('native-track-tab-$i'),
@@ -842,7 +877,7 @@ class _NativePlayerViewState extends State<NativePlayerView>
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          i == 0 ? 'Subtitles' : 'Quality',
+                          ['Subtitles', 'Quality', 'Audio'][i],
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             color: _trackTab == i
@@ -887,120 +922,127 @@ class _NativePlayerViewState extends State<NativePlayerView>
               ),
             ),
           Expanded(
-            child: ListView(
-              key: PageStorageKey('native-track-list-$_trackTab'),
-              controller: _trackTab == 0
-                  ? _subtitleScrollController
-                  : _qualityScrollController,
-              padding: const EdgeInsets.only(bottom: 10),
-              children: _trackTab == 0
-                  ? [
-                      PlayerPanelRow(
-                        label: 'Off',
-                        selected: _subtitle == null,
-                        onTap: () => unawaited(_selectSubtitle(null)),
-                      ),
-                      if (_subtitle != null)
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            PlayerAction(
-                              icon: Icons.remove,
-                              label: 'Subtitles later by 0.5 seconds',
-                              onTap: () => _adjustSubtitleOffset(-500),
+            child: _trackTab == 2 && controller != null
+                ? AudioTrackPanel(controller: controller)
+                : ListView(
+                    key: PageStorageKey('native-track-list-$_trackTab'),
+                    controller: _trackTab == 0
+                        ? _subtitleScrollController
+                        : _qualityScrollController,
+                    padding: const EdgeInsets.only(bottom: 10),
+                    children: _trackTab == 0
+                        ? [
+                            PlayerPanelRow(
+                              label: 'Off',
+                              selected: _subtitle == null,
+                              onTap: () => unawaited(_selectSubtitle(null)),
                             ),
-                            Text(
-                              '${((_controller?.value.captionOffset.inMilliseconds ?? 0) / 1000).toStringAsFixed(1)}s',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
+                            if (_subtitle != null)
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  PlayerAction(
+                                    icon: Icons.remove,
+                                    label: 'Subtitles later by 0.5 seconds',
+                                    onTap: () => _adjustSubtitleOffset(-500),
+                                  ),
+                                  Text(
+                                    '${((_controller?.value.captionOffset.inMilliseconds ?? 0) / 1000).toStringAsFixed(1)}s',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  PlayerAction(
+                                    icon: Icons.add,
+                                    label: 'Subtitles earlier by 0.5 seconds',
+                                    onTap: () => _adjustSubtitleOffset(500),
+                                  ),
+                                  PlayerAction(
+                                    icon: Icons.restore,
+                                    label: 'Reset subtitle timing',
+                                    onTap: () => _adjustSubtitleOffset(
+                                      -(_controller
+                                              ?.value
+                                              .captionOffset
+                                              .inMilliseconds ??
+                                          0),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                            PlayerAction(
-                              icon: Icons.add,
-                              label: 'Subtitles earlier by 0.5 seconds',
-                              onTap: () => _adjustSubtitleOffset(500),
-                            ),
-                            PlayerAction(
-                              icon: Icons.restore,
-                              label: 'Reset subtitle timing',
-                              onTap: () => _adjustSubtitleOffset(
-                                -(_controller
-                                        ?.value
-                                        .captionOffset
-                                        .inMilliseconds ??
-                                    0),
+                            if (_tracksLoading)
+                              const Padding(
+                                padding: EdgeInsets.all(14),
+                                child: Text(
+                                  'Loading subtitles…',
+                                  style: TextStyle(
+                                    color: Colors.white60,
+                                    fontSize: 12,
+                                  ),
+                                ),
                               ),
-                            ),
+                            if (_subtitleLanguage == null)
+                              for (final language in languages)
+                                PlayerPanelRow(
+                                  key: ValueKey('subtitle-language-$language'),
+                                  label:
+                                      '$language (${groups[language]!.length})',
+                                  selected: false,
+                                  onTap: () {
+                                    FocusScope.of(context).unfocus();
+                                    setState(
+                                      () => _subtitleLanguage = language,
+                                    );
+                                    if (_subtitleScrollController.hasClients) {
+                                      _subtitleScrollController.jumpTo(0);
+                                    }
+                                  },
+                                ),
+                            for (final track
+                                in groups[_subtitleLanguage] ??
+                                    <StreamSubtitle>[])
+                              PlayerPanelRow(
+                                label:
+                                    '${subtitleLanguageLabel(track.label, track.language)} · ${track.source}${track.release.isEmpty ? '' : ' · ${track.release}'}',
+                                selected: _subtitle?.url == track.url,
+                                onTap: () => unawaited(_selectSubtitle(track)),
+                              ),
+                            if (!_tracksLoading &&
+                                (_subtitleTracks.isEmpty ||
+                                    (_subtitleLanguage == null &&
+                                        languages.isEmpty)))
+                              const Padding(
+                                padding: EdgeInsets.all(14),
+                                child: Text(
+                                  'No matching subtitle languages.',
+                                  style: TextStyle(
+                                    color: Colors.white60,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                          ]
+                        : [
+                            for (final choice in choices)
+                              PlayerPanelRow(
+                                label: choice.$1,
+                                selected: _qualityLabel == choice.$1,
+                                onTap: () => unawaited(_selectQuality(choice)),
+                              ),
+                            if (choices.isEmpty)
+                              const Padding(
+                                padding: EdgeInsets.all(14),
+                                child: Text(
+                                  'No alternate qualities available.',
+                                  style: TextStyle(
+                                    color: Colors.white60,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
                           ],
-                        ),
-                      if (_tracksLoading)
-                        const Padding(
-                          padding: EdgeInsets.all(14),
-                          child: Text(
-                            'Loading subtitles…',
-                            style: TextStyle(
-                              color: Colors.white60,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ),
-                      if (_subtitleLanguage == null)
-                        for (final language in languages)
-                          PlayerPanelRow(
-                            key: ValueKey('subtitle-language-$language'),
-                            label: '$language (${groups[language]!.length})',
-                            selected: false,
-                            onTap: () {
-                              FocusScope.of(context).unfocus();
-                              setState(() => _subtitleLanguage = language);
-                              if (_subtitleScrollController.hasClients) {
-                                _subtitleScrollController.jumpTo(0);
-                              }
-                            },
-                          ),
-                      for (final track
-                          in groups[_subtitleLanguage] ?? <StreamSubtitle>[])
-                        PlayerPanelRow(
-                          label:
-                              '${subtitleLanguageLabel(track.label, track.language)} · ${track.source}${track.release.isEmpty ? '' : ' · ${track.release}'}',
-                          selected: _subtitle?.url == track.url,
-                          onTap: () => unawaited(_selectSubtitle(track)),
-                        ),
-                      if (!_tracksLoading &&
-                          (_subtitleTracks.isEmpty ||
-                              (_subtitleLanguage == null && languages.isEmpty)))
-                        const Padding(
-                          padding: EdgeInsets.all(14),
-                          child: Text(
-                            'No matching subtitle languages.',
-                            style: TextStyle(
-                              color: Colors.white60,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ),
-                    ]
-                  : [
-                      for (final choice in choices)
-                        PlayerPanelRow(
-                          label: choice.$1,
-                          selected: _qualityLabel == choice.$1,
-                          onTap: () => unawaited(_selectQuality(choice)),
-                        ),
-                      if (choices.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.all(14),
-                          child: Text(
-                            'No alternate qualities available.',
-                            style: TextStyle(
-                              color: Colors.white60,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ),
-                    ],
-            ),
+                  ),
           ),
         ],
       ),
@@ -1022,7 +1064,6 @@ class _NativePlayerViewState extends State<NativePlayerView>
     if (kIsWeb && _ownsBrowserFullscreen) {
       unawaited(exitBrowserFullscreen().catchError((Object _) {}));
     }
-    if (kIsWeb) unawaited(WebStreamResolver.release(_stream));
     _subtitleScrollController.dispose();
     _qualityScrollController.dispose();
     _emit({'kind': 'nativeDisposed', 'hasController': _controller != null});
@@ -1171,7 +1212,9 @@ class _NativePlayerViewState extends State<NativePlayerView>
                                     icon: Icons.refresh,
                                     label: 'Retry',
                                   ),
-                                  if (!kIsWeb)
+                                  if (!kIsWeb &&
+                                      _provider != NativeProvider.vixsrc &&
+                                      _provider != NativeProvider.moviebox)
                                     PlayerAction(
                                       key: const ValueKey(
                                         'native-player-embedded-fallback',

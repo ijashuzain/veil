@@ -118,7 +118,13 @@ class PlaybackHistoryEntry {
   final Duration position;
 
   bool get canResume =>
-      server == PlaybackServer.five || server == PlaybackServer.six;
+      server == PlaybackServer.five ||
+      server == PlaybackServer.six ||
+      server == PlaybackServer.seven ||
+      server == PlaybackServer.eight ||
+      server == PlaybackServer.nine ||
+      server == PlaybackServer.ten ||
+      server == PlaybackServer.eleven;
   String get contentKey =>
       '${mediaType.toLowerCase() == 'tv' || type.toLowerCase().contains('tv') || type.toLowerCase().contains('series') ? 'tv' : 'movie'}:$tmdbId';
 

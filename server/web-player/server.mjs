@@ -2,8 +2,10 @@ import http from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { chmodSync } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
-import { ResolverQueue, contentIdentity } from './resolver.mjs';
+import { ResolverQueue, contentIdentity, warmBrowser } from './resolver.mjs';
 import { readLimited, rewritePlaylist, upstream } from './network.mjs';
+import { applyByteRange, loadMedia } from './media.mjs';
+import { MediaCache } from './media-cache.mjs';
 
 const base = process.env.PUBLIC_URL || 'https://api.vexellab.com/veil-player';
 const supabase = process.env.SUPABASE_URL;
@@ -12,10 +14,14 @@ const origins = new Set((process.env.ALLOWED_ORIGINS || 'https://veil-12353.web.
 const queue = new ResolverQueue();
 const sessions = new Map();
 const rates = new Map();
+const mediaCache = new MediaCache();
+function closeSession(id, session) {
+  session.controller.abort(); sessions.delete(id); mediaCache.removeSession(id);
+}
 const token = () => randomBytes(24).toString('base64url');
 const expire = () => {
   const now = Date.now();
-  for (const [id, session] of sessions) if (now - session.touched > 30 * 60000 || now - session.created > 6 * 3600000) sessions.delete(id);
+  for (const [id, session] of sessions) if (now - session.touched > 30 * 60000 || now - session.created > 6 * 3600000) closeSession(id, session);
   for (const [id, rate] of rates) if (now - rate.at > 60000) rates.delete(id);
 };
 setInterval(expire, 60000).unref();
@@ -37,12 +43,24 @@ async function authenticate(req) {
   if (!profile.ok || !(await profile.json())[0]?.is_premium) throw Object.assign(new Error('Premium playback required.'), { status: 403 });
   return user.id;
 }
-function register(session, url) {
+function register(session, url, kind = 'media') {
   const existing = session.reverse.get(url);
   if (existing) return `${base}/session/${session.id}/${existing}`;
   if (session.resources.size >= 5000) throw new Error('Playback resource limit');
-  const id = token(); session.resources.set(id, url); session.reverse.set(url, id);
+  const id = token(); session.resources.set(id, { url, kind }); session.reverse.set(url, id);
   return `${base}/session/${session.id}/${id}`;
+}
+function sessionHeaders(session, target) {
+  const headers = { ...session.headers };
+  if (new URL(target).origin !== new URL(session.url).origin) { delete headers.cookie; delete headers.authorization; }
+  return headers;
+}
+function prefetchSegments(session, resourceId) {
+  for (const id of session.next.get(resourceId) || []) {
+    const resource = session.resources.get(id);
+    if (!resource || session.controller.signal.aborted) return;
+    mediaCache.get(`${session.id}:${id}:full`, () => loadMedia(resource.url, sessionHeaders(session, resource.url), { signal: session.controller.signal }), { prefetch: true, signal: session.controller.signal }).catch(() => {});
+  }
 }
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin;
@@ -58,7 +76,17 @@ const server = http.createServer(async (req, res) => {
   try {
     if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
     const path = new URL(req.url, 'http://localhost').pathname.replace(/^\/veil-player/, '');
-    if (path === '/health' && req.method === 'GET') { json(200, { status: 'ok', provider: 'cinesrc' }); return; }
+    if (path === '/health' && req.method === 'GET') { json(200, { status: 'ok', provider: 'cinesrc', providers: ['cinesrc', 'vidrock'] }); return; }
+    if (path === '/prewarm' && req.method === 'POST') {
+      // Fire-and-forget: resolve ahead of play so /resolve hits the cache or joins the in-flight run.
+      if (limited(`ip:${req.headers['x-real-ip'] || req.socket.remoteAddress}`, 20)) { json(429, { error: 'Too many requests.' }); return; }
+      const user = await authenticate(req);
+      if (limited(`prewarm:${user}`, 10)) { json(429, { error: 'Too many requests.' }); return; }
+      const input = JSON.parse((await readLimited(req, 2048)).toString());
+      try { contentIdentity(input); } catch { json(400, { error: 'Invalid title or unsupported player.' }); return; }
+      queue.get(input).catch(() => {});
+      json(202, { status: 'warming' }); return;
+    }
     if (path === '/resolve' && req.method === 'POST') {
       expire();
       if (rates.size > 10000 || limited(`ip:${req.headers['x-real-ip'] || req.socket.remoteAddress}`, 20)) { json(429, { error: 'Too many requests. Please retry shortly.' }); return; }
@@ -70,36 +98,77 @@ const server = http.createServer(async (req, res) => {
       const source = await queue.get(input);
       if (res.destroyed) return;
       if (sessions.size >= 30) { json(429, { error: 'Player busy. Please retry shortly.' }); return; }
-      const session = { ...source, id: token(), created: Date.now(), touched: Date.now(), resources: new Map(), reverse: new Map(), active: 0 };
+      const session = { ...source, id: token(), created: Date.now(), touched: Date.now(), resources: new Map(), reverse: new Map(), next: new Map(), controller: new AbortController(), active: 0 };
       sessions.set(session.id, session);
-      json(200, { url: register(session, source.url), provider: 'cinesrc', format: 'hls' }); return;
+      json(200, { url: register(session, source.url, 'playlist'), provider: input.provider, format: 'hls' }); return;
     }
     const closing = /^\/session\/([\w-]+)$/.exec(path);
     if (closing && req.method === 'DELETE') {
       // Possession of the random session capability permits revoking it.
-      sessions.delete(closing[1]); res.writeHead(204); res.end(); return;
+      const session = sessions.get(closing[1]);
+      if (session) closeSession(closing[1], session);
+      res.writeHead(204); res.end(); return;
     }
     const match = /^\/session\/([\w-]+)\/([\w-]+)$/.exec(path);
     if (match && ['GET', 'HEAD'].includes(req.method)) {
       expire();
       const session = sessions.get(match[1]);
-      const target = session?.resources.get(match[2]);
+      const resource = session?.resources.get(match[2]);
+      const target = resource?.url;
       if (!target) { json(410, { error: 'Playback session expired. Please reopen the player.' }); return; }
       if (session.active >= 8) { json(429, { error: 'Too many media requests' }); return; }
       session.active++; session.touched = Date.now();
       try {
-        const headers = { ...session.headers };
-        if (new URL(target).origin !== new URL(session.url).origin) { delete headers.cookie; delete headers.authorization; }
+        const headers = sessionHeaders(session, target);
         if (req.headers.range) {
           if (!/^bytes=\d+-\d*$/.test(req.headers.range)) { json(400, { error: 'Invalid range' }); return; }
           headers.range = req.headers.range;
+        }
+        if (session.provider === 'vidrock') {
+          const started = Date.now();
+          try {
+            // An HLS playlist is rewritten as a complete document. Ignore a
+            // sniffing Range on it; keep exact byte ranges on media resources.
+            if (resource.kind === 'playlist') delete headers.range;
+            const fullKey = `${session.id}:${match[2]}:full`;
+            const key = headers.range && !mediaCache.peek(fullKey) && !mediaCache.inFlight.has(fullKey)
+              ? `${session.id}:${match[2]}:${headers.range}` : fullKey;
+            const fetched = await mediaCache.get(key, () => loadMedia(target, headers, { signal: session.controller.signal }), { signal: session.controller.signal });
+            const media = applyByteRange(fetched, headers.range);
+            console.info(JSON.stringify({ event: 'vidrock-media', kind: resource.kind, status: media.status, bytes: media.body.length, milliseconds: Date.now() - started, ranged: Boolean(headers.range) }));
+            if (res.destroyed) return;
+            if (![200, 206].includes(media.status)) {
+              if (media.headers['content-range']) res.setHeader('Content-Range', media.headers['content-range']);
+              json(media.status, { error: 'Media source unavailable. Please retry playback.' }); return;
+            }
+            const playlist = media.contentType === 'application/vnd.apple.mpegurl';
+            const body = playlist
+              ? Buffer.from(rewritePlaylist(media.body.toString(), media.url, (link, kind) => register(session, link, kind)))
+              : media.body;
+            if (playlist && media.body.includes('#EXTINF:')) {
+              const ids = media.body.toString().split('\n').map(s => s.trim()).filter(s => s && !s.startsWith('#'))
+                .map(path => session.reverse.get(new URL(path, media.url).href));
+              for (let i = 0; i < ids.length; i++) session.next.set(ids[i], ids.slice(i + 1, i + 4));
+            }
+            const outgoing = { 'Content-Type': media.contentType, 'Content-Length': body.length };
+            if (!playlist) {
+              for (const key of ['content-range', 'accept-ranges']) if (media.headers[key]) outgoing[key] = media.headers[key];
+            }
+            res.writeHead(playlist ? 200 : media.status, outgoing);
+            res.end(req.method === 'HEAD' ? undefined : body);
+            if (!playlist && req.method !== 'HEAD') prefetchSegments(session, match[2]);
+          } catch (error) {
+            console.warn(JSON.stringify({ event: 'vidrock-media-failure', kind: resource.kind, milliseconds: Date.now() - started, cancelled: session.controller.signal.aborted, error: error.code || error.name }));
+            throw error;
+          }
+          return;
         }
         const { response, url } = await upstream(target, headers);
         if (response.statusCode >= 400) { const status = response.statusCode; response.destroy(); json(status, { error: 'Media source unavailable. Please retry playback.' }); return; }
         const playlist = /mpegurl/i.test(response.headers['content-type'] || '') || /\.m3u8(?:$|\?)/.test(url.href) || url.pathname.includes('/api/playlist/');
         if (req.method === 'HEAD') { res.writeHead(response.statusCode, { 'Content-Type': playlist ? 'application/vnd.apple.mpegurl' : 'application/octet-stream' }); response.destroy(); res.end(); return; }
         if (playlist) {
-          const body = rewritePlaylist((await readLimited(response)).toString(), url, link => register(session, link));
+          const body = rewritePlaylist((await readLimited(response)).toString(), url, (link, kind) => register(session, link, kind));
           res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' }); res.end(body);
         } else {
           const outgoing = { 'Content-Type': 'application/octet-stream' };
@@ -117,6 +186,7 @@ const server = http.createServer(async (req, res) => {
     else res.destroy();
   }
 });
+if (!process.env.SOCKET_PATH && process.env.PORT === '0') { /* tests: skip browser launch */ } else warmBrowser();
 server.requestTimeout = 15000;
 server.headersTimeout = 10000;
 server.on('listening', () => process.send?.({ address: server.address() }));

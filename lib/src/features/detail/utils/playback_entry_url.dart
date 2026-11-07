@@ -25,6 +25,23 @@ Uri? cinejoyPlaybackUrl({
   return Uri.https('cinejoy.pk', '/watch/movie/$tmdbId');
 }
 
+Uri? vidrockPlaybackUrl({
+  required int? tmdbId,
+  String? contentType,
+  int season = 1,
+  int episode = 1,
+}) {
+  if (tmdbId == null || tmdbId <= 0) return null;
+  final safeSeason = season < 1 ? 1 : season;
+  final safeEpisode = episode < 1 ? 1 : episode;
+  return Uri.https(
+    'vidrock.net',
+    isTvPlaybackContent(contentType)
+        ? '/tv/$tmdbId/$safeSeason/$safeEpisode'
+        : '/movie/$tmdbId',
+  );
+}
+
 Uri cinesrcPlaybackUrl({
   required int tmdbId,
   String? contentType,

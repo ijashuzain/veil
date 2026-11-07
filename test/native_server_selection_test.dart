@@ -77,7 +77,7 @@ void main() {
     await _show(tester, _movie, (request) => launched = request);
     await tester.tap(find.text('Play'));
     await tester.pumpAndSettle();
-    for (var i = 1; i <= 6; i++) {
+    for (var i = 1; i <= 11; i++) {
       expect(
         find.byKey(ValueKey('playback-server-$i')),
         i <= 4 ? findsNothing : findsOneWidget,
@@ -85,6 +85,8 @@ void main() {
     }
     expect(find.text('Player 1'), findsOneWidget);
     expect(find.text('Player 2'), findsOneWidget);
+    expect(find.text('Player 3'), findsOneWidget);
+    expect(find.text('Player 4'), findsOneWidget);
     await tester.ensureVisible(find.byKey(const ValueKey('playback-server-5')));
     await tester.tap(find.byKey(const ValueKey('playback-server-5')));
     await tester.pumpAndSettle();
@@ -105,36 +107,94 @@ void main() {
     expect(launched?.server, PlaybackServer.six);
   });
 
-  testWidgets('server five selects requested series season and episode', (
-    tester,
-  ) async {
+  testWidgets('Player 3 launches its own movie provider', (tester) async {
     PlaybackRequest? launched;
-    final tv = _movie.copyWith(
-      id: 'tv-94605',
-      remoteId: 94605,
-      type: 'TV Show',
-      mediaType: 'tv',
-    );
-    await _show(tester, tv, (request) => launched = request);
+    await _show(tester, _movie, (request) => launched = request);
     await tester.tap(find.text('Play'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byKey(const ValueKey('playback-server-5')));
-    await tester.tap(find.byKey(const ValueKey('playback-server-5')));
+    await tester.ensureVisible(find.text('Player 3'));
+    await tester.tap(find.text('Player 3'));
     await tester.pumpAndSettle();
-    expect(launched, isNull);
-    await tester.tap(find.byKey(const ValueKey('playback-season-increment')));
-    await tester.tap(find.byKey(const ValueKey('playback-episode-increment')));
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('playback-episode-increment')));
-    await tester.pump();
-    await tester.tap(
-      find.byKey(const ValueKey('playback-season-episode-play')),
-    );
-    await tester.pumpAndSettle();
-    expect(launched?.server, PlaybackServer.five);
-    expect(launched?.season, 2);
-    expect(launched?.episode, 3);
+    expect(launched?.server, PlaybackServer.seven);
+    expect(launched?.item.remoteId, _movie.remoteId);
   });
+
+  testWidgets('Player 4 launches VixSrc native movie request', (tester) async {
+    PlaybackRequest? launched;
+    await _show(tester, _movie, (request) => launched = request);
+    await tester.tap(find.text('Play'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Player 4'));
+    await tester.tap(find.text('Player 4'));
+    await tester.pumpAndSettle();
+    expect(launched?.server, PlaybackServer.eight);
+    expect(launched?.item.remoteId, _movie.remoteId);
+  });
+
+  for (final entry in [
+    (5, PlaybackServer.nine),
+    (6, PlaybackServer.ten),
+    (7, PlaybackServer.eleven),
+  ]) {
+    testWidgets('Player ${entry.$1} launches its own native movie request', (
+      tester,
+    ) async {
+      PlaybackRequest? launched;
+      await _show(tester, _movie, (request) => launched = request);
+      await tester.tap(find.text('Play'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Player ${entry.$1}'));
+      await tester.tap(find.text('Player ${entry.$1}'));
+      await tester.pumpAndSettle();
+      expect(launched?.server, entry.$2);
+      expect(launched?.item.remoteId, _movie.remoteId);
+    });
+  }
+
+  for (final server in [
+    PlaybackServer.five,
+    PlaybackServer.seven,
+    PlaybackServer.eight,
+    PlaybackServer.nine,
+    PlaybackServer.ten,
+    PlaybackServer.eleven,
+  ]) {
+    testWidgets('$server selects requested series season and episode', (
+      tester,
+    ) async {
+      PlaybackRequest? launched;
+      final tv = _movie.copyWith(
+        id: 'tv-94605',
+        remoteId: 94605,
+        type: 'TV Show',
+        mediaType: 'tv',
+      );
+      await _show(tester, tv, (request) => launched = request);
+      await tester.tap(find.text('Play'));
+      await tester.pumpAndSettle();
+      final key = ValueKey('playback-server-${server.index + 1}');
+      await tester.ensureVisible(find.byKey(key));
+      await tester.tap(find.byKey(key));
+      await tester.pumpAndSettle();
+      expect(launched, isNull);
+      await tester.tap(find.byKey(const ValueKey('playback-season-increment')));
+      await tester.tap(
+        find.byKey(const ValueKey('playback-episode-increment')),
+      );
+      await tester.pump();
+      await tester.tap(
+        find.byKey(const ValueKey('playback-episode-increment')),
+      );
+      await tester.pump();
+      await tester.tap(
+        find.byKey(const ValueKey('playback-season-episode-play')),
+      );
+      await tester.pumpAndSettle();
+      expect(launched?.server, server);
+      expect(launched?.season, 2);
+      expect(launched?.episode, 3);
+    });
+  }
 }
 
 Future<void> _show(

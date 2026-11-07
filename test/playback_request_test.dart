@@ -6,6 +6,70 @@ import 'package:veil/src/shared/models/content_item.dart';
 import 'package:veil/src/shared/models/playback_request.dart';
 
 void main() {
+  for (final server in [
+    PlaybackServer.nine,
+    PlaybackServer.ten,
+    PlaybackServer.eleven,
+  ]) {
+    test('$server uses native movie and episode targets', () {
+      for (final item in [_movie, _tv]) {
+        final target = playbackTargetFor(
+          PlaybackRequest(item: item, server: server, season: 2, episode: 3),
+          isWeb: false,
+        )!;
+        expect(target.nativePlayback, isTrue);
+        expect(target.externalOnWeb, isFalse);
+        expect(target.fallbackUrls, isEmpty);
+      }
+    });
+  }
+  test('Player 4 is native and preserves existing persisted identities', () {
+    final target = playbackTargetFor(
+      const PlaybackRequest(
+        item: _tv,
+        server: PlaybackServer.eight,
+        season: 2,
+        episode: 3,
+      ),
+      isWeb: false,
+    )!;
+    expect(target.nativePlayback, isTrue);
+    expect(target.url.queryParameters, {'s': '2', 'e': '3'});
+    expect(PlaybackServer.eight.index, 7);
+    expect(PlaybackServer.four.name, 'four');
+  });
+  test('Player 3 uses native mobile identity and embedded web episode', () {
+    const request = PlaybackRequest(
+      item: _tv,
+      server: PlaybackServer.seven,
+      season: 2,
+      episode: 3,
+    );
+    final mobile = playbackTargetFor(request, isWeb: false)!;
+    expect(mobile.nativePlayback, isTrue);
+    expect(mobile.url.toString(), 'https://cinesrc.st/embed/tv/94997?s=2&e=3');
+    final web = playbackTargetFor(request, isWeb: true)!;
+    expect(web.nativePlayback, isFalse);
+    expect(web.forceEmbedded, isTrue);
+    expect(web.externalOnWeb, isFalse);
+    expect(web.url.toString(), 'https://vidrock.net/tv/94997/2/3');
+    expect(
+      playbackTargetFor(
+        const PlaybackRequest(item: _movie, server: PlaybackServer.seven),
+        isWeb: true,
+      )!.url.toString(),
+      'https://vidrock.net/movie/1284041',
+    );
+    expect(PlaybackServer.values.take(6).map((s) => s.name), [
+      'one',
+      'two',
+      'three',
+      'four',
+      'five',
+      'six',
+    ]);
+  });
+
   test('playback request clamps season and episode', () {
     const request = PlaybackRequest(
       item: _tv,

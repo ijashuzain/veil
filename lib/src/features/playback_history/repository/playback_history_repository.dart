@@ -78,7 +78,12 @@ class PlaybackHistoryRepository {
   ) => _serialize(() async {
     final tmdbId = request.item.remoteId;
     if (request.server != PlaybackServer.five &&
-        request.server != PlaybackServer.six) {
+        request.server != PlaybackServer.six &&
+        request.server != PlaybackServer.seven &&
+        request.server != PlaybackServer.eight &&
+        request.server != PlaybackServer.nine &&
+        request.server != PlaybackServer.ten &&
+        request.server != PlaybackServer.eleven) {
       return load(userId);
     }
     if (tmdbId == null || tmdbId <= 0) return load(userId);

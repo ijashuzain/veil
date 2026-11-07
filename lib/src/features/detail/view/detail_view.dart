@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +13,7 @@ import 'package:veil/src/features/auth/view_model/auth_view_model/auth_view_mode
 import 'package:veil/src/features/auth/view_model/premium_view_model/premium_view_model.dart';
 import 'package:veil/src/features/catalog/models/content_detail/content_detail.dart';
 import 'package:veil/src/features/detail/utils/playback_entry_url.dart';
+import 'package:veil/src/features/native_player/repository/web_stream_resolver.dart';
 import 'package:veil/src/features/detail/view_model/detail_view_model/detail_view_model.dart';
 import 'package:veil/src/features/detail/widgets/detail_playback_server_sheet.dart';
 import 'package:veil/src/features/detail/widgets/detail_rating_panel.dart';
@@ -403,6 +406,17 @@ class _DetailViewState extends ConsumerState<DetailView> {
       return;
     }
 
+    if (hasTmdbId && !isTvPlaybackContent(item.type)) {
+      // Resolve the default web server while the user picks, so play is instant.
+      unawaited(
+        WebStreamResolver.prewarm(
+          provider: 'cinesrc',
+          type: 'movie',
+          id: item.remoteId!,
+        ),
+      );
+    }
+
     showVeilBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -433,6 +447,26 @@ class _DetailViewState extends ConsumerState<DetailView> {
           onServerSix: () {
             Navigator.of(sheetContext).pop();
             _selectPlayback(detail, PlaybackServer.six, pickEpisode: true);
+          },
+          onServerSeven: () {
+            Navigator.of(sheetContext).pop();
+            _selectPlayback(detail, PlaybackServer.seven, pickEpisode: true);
+          },
+          onServerEight: () {
+            Navigator.of(sheetContext).pop();
+            _selectPlayback(detail, PlaybackServer.eight, pickEpisode: true);
+          },
+          onServerNine: () {
+            Navigator.of(sheetContext).pop();
+            _selectPlayback(detail, PlaybackServer.nine, pickEpisode: true);
+          },
+          onServerTen: () {
+            Navigator.of(sheetContext).pop();
+            _selectPlayback(detail, PlaybackServer.ten, pickEpisode: true);
+          },
+          onServerEleven: () {
+            Navigator.of(sheetContext).pop();
+            _selectPlayback(detail, PlaybackServer.eleven, pickEpisode: true);
           },
         );
       },

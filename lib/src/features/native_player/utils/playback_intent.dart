@@ -11,6 +11,7 @@ class PlaybackIntent {
     required this.duration,
     required this.onChanged,
     required this.onError,
+    this.seekTimeout = const Duration(seconds: 15),
   });
 
   final Future<void> Function() play;
@@ -20,6 +21,7 @@ class PlaybackIntent {
   final Duration Function() duration;
   final void Function() onChanged;
   final void Function(Object) onError;
+  final Duration seekTimeout;
   bool wantsPlay = true;
   bool _disposed = false;
   bool _running = false;
@@ -65,7 +67,7 @@ class PlaybackIntent {
           final target = _activeSeek = _pendingSeek;
           _pendingSeek = null;
           // Do not pause/resume around every seek: preserve native buffered data.
-          await seek(target!).timeout(const Duration(seconds: 15));
+          await seek(target!).timeout(seekTimeout);
           _activeSeek = null;
           _intentDirty = true;
         } else {
