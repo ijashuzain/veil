@@ -27,4 +27,16 @@ class UserProfileRepository {
         .maybeSingle();
     return row?['is_premium'] == true;
   }
+
+  /// Grants premium to another registered user by email.
+  /// Returns 'granted', 'already_premium', 'not_found', or 'self'.
+  Future<String> grantPremiumByEmail(String email) async {
+    final client = _client;
+    if (client == null) throw StateError('Supabase unavailable');
+    final result = await client.rpc(
+      'grant_premium_by_email',
+      params: {'target_email': email.trim()},
+    );
+    return result?.toString() ?? 'not_found';
+  }
 }

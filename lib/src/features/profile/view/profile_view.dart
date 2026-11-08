@@ -7,7 +7,9 @@ import 'package:veil/src/core/config/app_environment.dart';
 import 'package:veil/src/core/providers/ad_providers.dart';
 import 'package:veil/src/core/router/app_router.dart';
 import 'package:veil/src/core/theme/veil_theme.dart';
+import 'package:veil/src/features/auth/repository/user_profile_repository.dart';
 import 'package:veil/src/features/auth/utils/auth_display_name.dart';
+import 'package:veil/src/features/auth/view_model/premium_view_model/premium_view_model.dart';
 import 'package:veil/src/features/auth/view_model/auth_view_model/auth_view_model.dart';
 import 'package:veil/src/features/letterboxd/view/letterboxd_import_export_sheet.dart';
 import 'package:veil/src/features/social/models/user_profile_summary.dart';
@@ -41,6 +43,7 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
     final social = ref.watch(socialLibraryViewModelProvider);
     final auth = ref.watch(authViewModelProvider);
     final authVm = ref.read(authViewModelProvider.notifier);
+    final isPremium = ref.watch(currentUserIsPremiumProvider).value ?? false;
     final privacyOptionsRequired = ref.watch(
       adControllerProvider.select((state) => state.privacyOptionsRequired),
     );
@@ -98,6 +101,13 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
                     label: 'Letterboxd Import/Export',
                     onTap: _openLetterboxdTools,
                   ),
+                  if (isPremium)
+                    _SettingsRow(
+                      key: const ValueKey('gift-premium-row'),
+                      icon: Icons.workspace_premium_rounded,
+                      label: 'Give Premium Access',
+                      onTap: _openGrantPremiumSheet,
+                    ),
                 ],
               ),
               const SizedBox(height: 12),
@@ -197,6 +207,19 @@ class _ProfileViewState extends ConsumerState<ProfileView> {
       ),
       clipBehavior: Clip.antiAlias,
       builder: (_) => const LetterboxdImportExportSheet(),
+    );
+  }
+
+  void _openGrantPremiumSheet() {
+    showVeilBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: VeilColors.bg1,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      builder: (_) => const _GrantPremiumSheet(),
     );
   }
 
@@ -694,6 +717,141 @@ class _DeleteAccountReasonSheetState extends State<_DeleteAccountReasonSheet> {
                   padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
                 child: const Text('Continue'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GrantPremiumSheet extends ConsumerStatefulWidget {
+  const _GrantPremiumSheet();
+
+  @override
+  ConsumerState<_GrantPremiumSheet> createState() => _GrantPremiumSheetState();
+}
+
+class _GrantPremiumSheetState extends ConsumerState<_GrantPremiumSheet> {
+  static final _emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+
+  final _controller = TextEditingController();
+  var _submitting = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final email = _controller.text.trim();
+    if (!_emailPattern.hasMatch(email)) {
+      setState(() => _error = 'Enter a valid email address.');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      final result = await ref
+          .read(userProfileRepositoryProvider)
+          .grantPremiumByEmail(email);
+      if (!mounted) return;
+      switch (result) {
+        case 'granted':
+          Navigator.of(context).pop();
+          showVeilToast(context, 'Premium enabled for $email.');
+          return;
+        case 'already_premium':
+          _error = 'This user already has premium.';
+        case 'self':
+          _error = 'You already have premium.';
+        default:
+          _error = 'No registered user found with that email.';
+      }
+    } catch (_) {
+      if (!mounted) return;
+      _error = 'Could not give premium access. Please try again.';
+    }
+    setState(() => _submitting = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          18,
+          20,
+          MediaQuery.viewInsetsOf(context).bottom + 24,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Give Premium Access',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close_rounded),
+                  color: Colors.white,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Enter the email of a registered Veil user to enable premium for them.',
+              style: TextStyle(color: VeilColors.text3, fontSize: 13),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              key: const ValueKey('gift-premium-email'),
+              controller: _controller,
+              enabled: !_submitting,
+              autofocus: true,
+              keyboardType: TextInputType.emailAddress,
+              autocorrect: false,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _submit(),
+              style: const TextStyle(color: Colors.white),
+              decoration: InputDecoration(
+                hintText: 'Email',
+                hintStyle: const TextStyle(color: VeilColors.text3),
+                errorText: _error,
+                filled: true,
+                fillColor: VeilColors.bg2,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  borderSide: const BorderSide(color: VeilColors.hairline),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: _submitting ? null : _submit,
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+                child: _submitting
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Give Premium'),
               ),
             ),
           ],
