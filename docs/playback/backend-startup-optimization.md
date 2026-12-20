@@ -49,3 +49,7 @@ The smallest useful step is to ship the corrected request lifecycle and measure 
 - Rust asynchronous HTTP client and connection reuse: https://docs.rs/reqwest/latest/reqwest/
 
 Platform facts above are supported by the primary documentation. VEIL-specific findings and timings come from inspection and the manual profiling described here, not external benchmarks.
+
+## Deployed 2026-12-20 20:41 UTC
+
+Deployed `network.mjs`, `server.mjs` and `resolver.mjs` (HEAD) to `/opt/veil-player` and restarted `veil-player.service`. Production previously matched the pre-optimization commit exactly. Backup: `/opt/veil-player-backup-20261220`. `node --check` passed. The service is active, and local plus public `/veil-player/health` return ok. Rollback: copy backup files back and restart.
