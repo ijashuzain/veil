@@ -616,7 +616,12 @@ NS_INLINE CGFloat radiansToDegrees(CGFloat radians) {
 - (nullable NSArray<FVPMediaSelectionAudioTrackData *> *)getAudioTracks:
     (FlutterError *_Nullable *_Nonnull)error {
   AVPlayerItem *currentItem = _player.currentItem;
-  NSAssert(currentItem, @"currentItem should not be nil");
+  if (!currentItem) {
+    *error = [FlutterError errorWithCode:@"audio-track-unavailable"
+                               message:@"Cannot enumerate audio tracks without a player item"
+                               details:nil];
+    return nil;
+  }
   AVAsset *asset = currentItem.asset;
 
   // Get tracks from media selection (for HLS streams)
@@ -633,12 +638,11 @@ NS_INLINE CGFloat radiansToDegrees(CGFloat radians) {
 
     for (NSInteger i = 0; i < audioGroup.options.count; i++) {
       AVMediaSelectionOption *option = audioGroup.options[i];
-      NSString *displayName = option.displayName;
-
-      NSString *languageCode = nil;
-      if (option.locale) {
-        languageCode = option.locale.languageCode;
+      if (!option.isPlayable) {
+        continue;
       }
+      NSString *displayName = option.displayName;
+      NSString *languageCode = option.extendedLanguageTag ?: option.locale.languageCode;
 
       NSArray<AVMetadataItem *> *titleItems =
           [AVMetadataItem metadataItemsFromArray:option.commonMetadata
@@ -665,16 +669,31 @@ NS_INLINE CGFloat radiansToDegrees(CGFloat radians) {
 - (void)selectAudioTrackAtIndex:(NSInteger)trackIndex
                           error:(FlutterError *_Nullable __autoreleasing *_Nonnull)error {
   AVPlayerItem *currentItem = _player.currentItem;
-  NSAssert(currentItem, @"currentItem should not be nil");
+  if (!currentItem) {
+    *error = [FlutterError errorWithCode:@"audio-track-unavailable"
+                               message:@"Cannot select an audio track without a player item"
+                               details:nil];
+    return;
+  }
   AVAsset *asset = currentItem.asset;
 
   AVMediaSelectionGroup *audioGroup =
       [asset mediaSelectionGroupForMediaCharacteristic:AVMediaCharacteristicAudible];
 
-  if (audioGroup && trackIndex >= 0 && trackIndex < (NSInteger)audioGroup.options.count) {
-    AVMediaSelectionOption *option = audioGroup.options[trackIndex];
-    [currentItem selectMediaOption:option inMediaSelectionGroup:audioGroup];
+  if (!audioGroup || trackIndex < 0 || trackIndex >= (NSInteger)audioGroup.options.count) {
+    *error = [FlutterError errorWithCode:@"invalid-audio-track"
+                               message:@"Audio track index is out of bounds"
+                               details:@(trackIndex)];
+    return;
   }
+  AVMediaSelectionOption *option = audioGroup.options[trackIndex];
+  if (!option.isPlayable) {
+    *error = [FlutterError errorWithCode:@"invalid-audio-track"
+                               message:@"Audio track is not playable"
+                               details:@(trackIndex)];
+    return;
+  }
+  [currentItem selectMediaOption:option inMediaSelectionGroup:audioGroup];
 }
 
 - (void)setPreventsDisplaySleepDuringVideoPlayback:(BOOL)preventsDisplaySleepDuringVideoPlayback

@@ -190,6 +190,9 @@ public abstract class VideoPlayer implements VideoPlayerInstanceApi {
       // Only process audio tracks
       if (group.getType() == C.TRACK_TYPE_AUDIO) {
         for (int trackIndex = 0; trackIndex < group.length; trackIndex++) {
+          if (!group.isTrackSupported(trackIndex, true)) {
+            continue;
+          }
           Format format = group.getTrackFormat(trackIndex);
           boolean isSelected = group.isTrackSelected(trackIndex);
 
@@ -246,7 +249,7 @@ public abstract class VideoPlayer implements VideoPlayerInstanceApi {
     }
 
     // Verify the track index is valid
-    if (trackIndex < 0 || (int) trackIndex >= group.length) {
+    if (trackIndex < 0 || trackIndex >= group.length) {
       throw new IllegalArgumentException(
           "Cannot select audio track: trackIndex "
               + trackIndex
@@ -255,13 +258,21 @@ public abstract class VideoPlayer implements VideoPlayerInstanceApi {
               + ")");
     }
 
+    if (!group.isTrackSupported((int) trackIndex, true)) {
+      throw new IllegalArgumentException("Cannot select audio track: track is unsupported");
+    }
+
     // Get the track group and create a selection override
     TrackGroup trackGroup = group.getMediaTrackGroup();
     TrackSelectionOverride override = new TrackSelectionOverride(trackGroup, (int) trackIndex);
 
     // Apply the track selection override
     trackSelector.setParameters(
-        trackSelector.buildUponParameters().setOverrideForType(override).build());
+        trackSelector
+            .buildUponParameters()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+            .setOverrideForType(override)
+            .build());
   }
 
   // TODO: Migrate to stable API, see https://github.com/flutter/flutter/issues/147039.

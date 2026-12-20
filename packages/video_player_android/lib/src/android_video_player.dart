@@ -338,6 +338,7 @@ class _PlayerInstance {
   int _lastBufferPosition = -1;
   bool _isBuffering = false;
   Completer<void>? _audioTrackSelectionCompleter;
+  String? _expectedAudioTrackId;
   Completer<void>? _videoTrackSelectionCompleter;
   String? _expectedVideoTrackId;
 
@@ -380,25 +381,16 @@ class _PlayerInstance {
   }
 
   Future<void> selectAudioTrack(String trackId) async {
-    // Parse the trackId to get groupIndex and trackIndex
-    final List<String> parts = trackId.split('_');
-    if (parts.length != 2) {
-      throw ArgumentError(
-        'Invalid trackId format: "$trackId". Expected format: "groupIndex_trackIndex"',
-      );
-    }
-
-    final int groupIndex = int.parse(parts[0]);
-    final int trackIndex = int.parse(parts[1]);
-
-    // Create a completer to wait for the track selection to complete
-    _audioTrackSelectionCompleter = Completer<void>();
+    final (int groupIndex, int trackIndex) = _parseAndroidTrackId(trackId);
+    final completer = Completer<void>();
+    _audioTrackSelectionCompleter = completer;
+    _expectedAudioTrackId = trackId;
 
     try {
       await _api.selectAudioTrack(groupIndex, trackIndex);
 
       // Wait for the onTracksChanged event from ExoPlayer with a timeout
-      await _audioTrackSelectionCompleter!.future.timeout(
+      await completer.future.timeout(
         const Duration(seconds: 5),
         onTimeout: () {
           // If we timeout, just continue - the track may still have been selected
@@ -406,7 +398,10 @@ class _PlayerInstance {
         },
       );
     } finally {
-      _audioTrackSelectionCompleter = null;
+      if (identical(_audioTrackSelectionCompleter, completer)) {
+        _audioTrackSelectionCompleter = null;
+        _expectedAudioTrackId = null;
+      }
     }
   }
 
@@ -575,9 +570,10 @@ class _PlayerInstance {
           _setBuffering(false);
         }
       case AudioTrackChangedEvent _:
-        // Complete the audio track selection completer if it exists
-        // This signals that the track selection has completed
-        if (_audioTrackSelectionCompleter != null && !_audioTrackSelectionCompleter!.isCompleted) {
+        // Ignore unrelated track changes while an explicit selection is pending.
+        if (_audioTrackSelectionCompleter != null &&
+            !_audioTrackSelectionCompleter!.isCompleted &&
+            event.selectedTrackId == _expectedAudioTrackId) {
           _audioTrackSelectionCompleter!.complete();
         }
       case VideoTrackChangedEvent _:
