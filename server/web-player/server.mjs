@@ -55,8 +55,8 @@ function sessionHeaders(session, target) {
   if (new URL(target).origin !== new URL(session.url).origin) { delete headers.cookie; delete headers.authorization; }
   return headers;
 }
-function prefetchSegments(session, resourceId) {
-  for (const id of session.next.get(resourceId) || []) {
+function prefetchResources(session, ids) {
+  for (const id of ids) {
     const resource = session.resources.get(id);
     if (!resource || session.controller.signal.aborted) return;
     mediaCache.get(`${session.id}:${id}:full`, () => loadMedia(resource.url, sessionHeaders(session, resource.url), { signal: session.controller.signal }), { prefetch: true, signal: session.controller.signal }).catch(() => {});
@@ -88,18 +88,22 @@ const server = http.createServer(async (req, res) => {
       json(202, { status: 'warming' }); return;
     }
     if (path === '/resolve' && req.method === 'POST') {
+      const started = Date.now();
       expire();
       if (rates.size > 10000 || limited(`ip:${req.headers['x-real-ip'] || req.socket.remoteAddress}`, 20)) { json(429, { error: 'Too many requests. Please retry shortly.' }); return; }
       const user = await authenticate(req);
+      const authenticated = Date.now();
       if (limited(`user:${user}`, 6)) { json(429, { error: 'Too many playback requests. Please retry shortly.' }); return; }
       const input = JSON.parse((await readLimited(req, 2048)).toString());
       try { contentIdentity(input); } catch { json(400, { error: 'Invalid title or unsupported player.' }); return; }
       if (sessions.size >= 30) { json(429, { error: 'Player busy. Please retry shortly.' }); return; }
       const source = await queue.get(input);
+      const resolved = Date.now();
       if (res.destroyed) return;
       if (sessions.size >= 30) { json(429, { error: 'Player busy. Please retry shortly.' }); return; }
       const session = { ...source, id: token(), created: Date.now(), touched: Date.now(), resources: new Map(), reverse: new Map(), next: new Map(), controller: new AbortController(), active: 0 };
       sessions.set(session.id, session);
+      console.info(JSON.stringify({ event: 'playback-resolve', provider: input.provider, authMs: authenticated - started, resolveMs: resolved - authenticated, totalMs: Date.now() - started }));
       json(200, { url: register(session, source.url, 'playlist'), provider: input.provider, format: 'hls' }); return;
     }
     const closing = /^\/session\/([\w-]+)$/.exec(path);
@@ -120,6 +124,11 @@ const server = http.createServer(async (req, res) => {
       session.active++; session.touched = Date.now();
       try {
         const headers = sessionHeaders(session, target);
+        const captured = resource.kind === 'playlist' && target === session.url &&
+          session.playlist && Date.now() - session.playlistCapturedAt < 15000
+          ? { status: 200, url: target, headers: {}, body: Buffer.from(session.playlist), contentType: 'application/vnd.apple.mpegurl' }
+          : null;
+        if (Date.now() - session.playlistCapturedAt >= 15000) session.playlist = null;
         if (req.headers.range) {
           if (!/^bytes=\d+-\d*$/.test(req.headers.range)) { json(400, { error: 'Invalid range' }); return; }
           headers.range = req.headers.range;
@@ -133,9 +142,9 @@ const server = http.createServer(async (req, res) => {
             const fullKey = `${session.id}:${match[2]}:full`;
             const key = headers.range && !mediaCache.peek(fullKey) && !mediaCache.inFlight.has(fullKey)
               ? `${session.id}:${match[2]}:${headers.range}` : fullKey;
-            const fetched = await mediaCache.get(key, () => loadMedia(target, headers, { signal: session.controller.signal }), { signal: session.controller.signal });
+            const fetched = await mediaCache.get(key, () => captured || loadMedia(target, headers, { signal: session.controller.signal }), { signal: session.controller.signal });
             const media = applyByteRange(fetched, headers.range);
-            console.info(JSON.stringify({ event: 'vidrock-media', kind: resource.kind, status: media.status, bytes: media.body.length, milliseconds: Date.now() - started, ranged: Boolean(headers.range) }));
+            console.info(JSON.stringify({ event: 'vidrock-media', kind: resource.kind, status: media.status, bytes: media.body.length, milliseconds: Date.now() - started, ranged: Boolean(headers.range), captured: Boolean(captured) }));
             if (res.destroyed) return;
             if (![200, 206].includes(media.status)) {
               if (media.headers['content-range']) res.setHeader('Content-Range', media.headers['content-range']);
@@ -149,6 +158,7 @@ const server = http.createServer(async (req, res) => {
               const ids = media.body.toString().split('\n').map(s => s.trim()).filter(s => s && !s.startsWith('#'))
                 .map(path => session.reverse.get(new URL(path, media.url).href));
               for (let i = 0; i < ids.length; i++) session.next.set(ids[i], ids.slice(i + 1, i + 4));
+              if (req.method !== 'HEAD' && media.body.includes('#EXT-X-ENDLIST')) prefetchResources(session, ids.slice(0, 1));
             }
             const outgoing = { 'Content-Type': media.contentType, 'Content-Length': body.length };
             if (!playlist) {
@@ -156,12 +166,17 @@ const server = http.createServer(async (req, res) => {
             }
             res.writeHead(playlist ? 200 : media.status, outgoing);
             res.end(req.method === 'HEAD' ? undefined : body);
-            if (!playlist && req.method !== 'HEAD') prefetchSegments(session, match[2]);
+            if (!playlist && req.method !== 'HEAD') prefetchResources(session, session.next.get(match[2]) || []);
           } catch (error) {
             console.warn(JSON.stringify({ event: 'vidrock-media-failure', kind: resource.kind, milliseconds: Date.now() - started, cancelled: session.controller.signal.aborted, error: error.code || error.name }));
             throw error;
           }
           return;
+        }
+        if (captured) {
+          const body = Buffer.from(rewritePlaylist(captured.body.toString(), captured.url, (link, kind) => register(session, link, kind)));
+          res.writeHead(200, { 'Content-Type': captured.contentType, 'Content-Length': body.length });
+          res.end(req.method === 'HEAD' ? undefined : body); return;
         }
         const { response, url } = await upstream(target, headers);
         if (response.statusCode >= 400) { const status = response.statusCode; response.destroy(); json(status, { error: 'Media source unavailable. Please retry playback.' }); return; }

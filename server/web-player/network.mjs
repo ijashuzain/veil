@@ -2,6 +2,16 @@ import https from 'node:https';
 import { lookup } from 'node:dns/promises';
 import ipaddr from 'ipaddr.js';
 
+class PinnedMediaAgent extends https.Agent {
+  getName(options = {}) {
+    // DNS changes must not reuse a socket pinned to a different address.
+    return `${super.getName(options)}:${options.pinnedAddress}`;
+  }
+}
+const mediaAgent = new PinnedMediaAgent({
+  keepAlive: true, maxSockets: 32, maxTotalSockets: 64, maxFreeSockets: 4, timeout: 15000,
+});
+
 export function publicAddress(address) {
   try {
     let ip = ipaddr.parse(address);
@@ -26,7 +36,7 @@ export async function upstream(raw, headers = {}, redirects = 0, credentialOrigi
   // Pin the validated DNS answer for the TLS connection (DNS rebinding defense).
   const response = await new Promise((resolve, reject) => {
     const request = https.get(url, {
-      headers: safeHeaders, agent: false, signal,
+      headers: safeHeaders, agent: mediaAgent, signal, pinnedAddress: address.address,
       lookup: (_host, options, callback) => options.all
         ? callback(null, [address]) : callback(null, address.address, address.family),
     }, resolve);
