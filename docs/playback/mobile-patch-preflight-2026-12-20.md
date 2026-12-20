@@ -37,3 +37,12 @@ No tests, phone installation, production backend restart, store release, or OTA 
 Official Shorebird guidance:
 - https://docs.shorebird.dev/flutter-concepts/plugins-and-native-code/
 - https://docs.shorebird.dev/code-push/troubleshooting/
+
+## Authenticated dry run (07:34-07:39 UTC)
+
+Shorebird login verified. Live target: release `1.1.1+13` (Flutter 3.47.2, Android+iOS active), latest patches #7 Android and #8 iOS on stable (Nov 8). Clean worktree of committed HEAD (no uncommitted volume-boost work):
+
+- iOS `--dry-run`: **failed**. Native diffs reported (1,240+ changed functions, many in `flutter_inappwebview_ios` and Swift stdlib specializations) plus an asset diff in `MaterialIcons-Regular.otf`. Not overridden.
+- Android `--dry-run`: did not reach comparison. Gradle wrapper download failed with a network/SSL error locally.
+
+Result: no tag pushed, nothing published. Native diffs may stem from Xcode toolchain differences or the `video_player ^2.14.1` dependency change; needs triage before any patch. Safer path for these playback + native audio fixes is a new store release (`1.1.2+14`).
