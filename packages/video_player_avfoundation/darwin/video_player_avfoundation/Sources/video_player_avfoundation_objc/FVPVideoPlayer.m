@@ -9,6 +9,7 @@
 #import <GLKit/GLKit.h>
 
 #import "./include/video_player_avfoundation_objc/AVAssetTrackUtils.h"
+#import "./include/video_player_avfoundation_objc/FVPVolumeBoost.h"
 
 static void *timeRangeContext = &timeRangeContext;
 static void *statusContext = &statusContext;
@@ -76,6 +77,8 @@ static NSDictionary<NSString *, NSValue *> *FVPGetPlayerItemObservations(void) {
 @implementation FVPVideoPlayer {
   // Whether or not player and player item listeners have ever been registered.
   BOOL _listenersRegistered;
+  // Veil fork: gain stage for volumes above 1.0.
+  FVPVolumeBoost *_volumeBoost;
 }
 
 - (instancetype)initWithPlayerItem:(NSObject<FVPAVPlayerItem> *)item
@@ -467,7 +470,13 @@ NS_INLINE CGFloat radiansToDegrees(CGFloat radians) {
 }
 
 - (void)setVolume:(double)volume error:(FlutterError *_Nullable *_Nonnull)error {
-  _player.volume = (float)((volume < 0.0) ? 0.0 : ((volume > 1.0) ? 1.0 : volume));
+  // Veil fork: AVPlayer volume caps at 1.0, the remainder is applied by an audio tap.
+  double clamped = (volume < 0.0) ? 0.0 : ((volume > 2.0) ? 2.0 : volume);
+  _player.volume = (float)MIN(clamped, 1.0);
+  if (!_volumeBoost && clamped > 1.0) {
+    _volumeBoost = [[FVPVolumeBoost alloc] init];
+  }
+  [_volumeBoost setGain:(float)MAX(clamped, 1.0) forItem:_player.currentItem];
 }
 
 - (void)setPlaybackSpeed:(double)speed error:(FlutterError *_Nullable *_Nonnull)error {

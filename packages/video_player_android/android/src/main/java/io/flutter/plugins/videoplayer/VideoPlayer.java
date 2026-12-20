@@ -42,6 +42,7 @@ public abstract class VideoPlayer implements VideoPlayerInstanceApi {
 
   private final Handler mainHandler = new Handler(Looper.getMainLooper());
   private boolean isDisposed = false;
+  @NonNull private final VolumeBooster volumeBooster;
 
   /** A closure-compatible signature since {@link java.util.function.Supplier} is API level 24. */
   public interface ExoPlayerProvider {
@@ -86,6 +87,7 @@ public abstract class VideoPlayer implements VideoPlayerInstanceApi {
     exoPlayerEventListener = createExoPlayerEventListener(exoPlayer, surfaceProducer);
     exoPlayer.addListener(exoPlayerEventListener);
     setAudioAttributes(exoPlayer, options.mixWithOthers);
+    volumeBooster = new VolumeBooster(exoPlayer);
   }
 
   public void setDisposeHandler(@Nullable DisposeHandler handler) {
@@ -141,8 +143,8 @@ public abstract class VideoPlayer implements VideoPlayerInstanceApi {
 
   @Override
   public void setVolume(double volume) {
-    float bracketedValue = (float) Math.max(0.0, Math.min(1.0, volume));
-    exoPlayer.setVolume(bracketedValue);
+    // Veil fork: values above 1.0 are amplified by VolumeBooster.
+    volumeBooster.setVolume(volume);
   }
 
   @Override
@@ -470,6 +472,7 @@ public abstract class VideoPlayer implements VideoPlayerInstanceApi {
       exoPlayerEventListener.dispose();
       exoPlayerEventListener = null;
     }
+    volumeBooster.release();
     exoPlayer.release();
   }
 }

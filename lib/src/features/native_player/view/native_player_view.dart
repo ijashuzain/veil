@@ -19,6 +19,7 @@ import 'package:veil/src/features/native_player/repository/episode_repository.da
 import 'package:veil/src/features/native_player/utils/language_labels.dart';
 import 'package:veil/src/features/native_player/utils/caption_text.dart';
 import 'package:veil/src/features/native_player/utils/player_platform.dart';
+import 'package:veil/src/features/native_player/utils/volume_boost.dart';
 import 'package:veil/src/features/native_player/utils/browser_fullscreen.dart';
 import 'package:veil/src/shared/models/playback_request.dart';
 import 'package:veil/src/features/detail/utils/playback_entry_url.dart';
@@ -257,7 +258,7 @@ class _NativePlayerViewState extends State<NativePlayerView>
         Duration(seconds: _provider == NativeProvider.vidrock ? 60 : 25),
       );
       if (!mounted || generation != _generation) return;
-      await controller.setVolume(_volume);
+      await setPlayerVolume(controller, _volume);
       if (position > Duration.zero) {
         await controller
             .seekTo(position)
@@ -524,7 +525,7 @@ class _NativePlayerViewState extends State<NativePlayerView>
     });
     try {
       await next.initialize().timeout(const Duration(seconds: 20));
-      await next.setVolume(_volume);
+      await setPlayerVolume(next, _volume);
       await next.seekTo(position).timeout(const Duration(seconds: 15));
       if (!mounted || generation != _generation) {
         await next.dispose();
@@ -715,7 +716,7 @@ class _NativePlayerViewState extends State<NativePlayerView>
   Future<void> _toggleMute() async {
     final controller = _controller;
     if (controller == null) return;
-    final previous = controller.value.volume;
+    final previous = _volume;
     if (previous > 0) {
       _volumeBeforeMute = previous;
       _volume = 0;
@@ -723,7 +724,7 @@ class _NativePlayerViewState extends State<NativePlayerView>
       _volume = _volumeBeforeMute;
     }
     try {
-      await controller.setVolume(_volume);
+      await setPlayerVolume(controller, _volume);
       if (mounted && controller == _controller) _scheduleHide();
     } catch (_) {
       _volume = previous;
@@ -802,19 +803,19 @@ class _NativePlayerViewState extends State<NativePlayerView>
   void _dragStart(DragStartDetails details) {
     _gestureLeft = details.localPosition.dx < _playerSize.width / 2;
     _gestureStartY = details.localPosition.dy;
-    _gestureValue = _gestureLeft
-        ? _brightness
-        : (_controller?.value.volume ?? 1);
+    _gestureValue = _gestureLeft ? _brightness : _volume;
     _hideTimer?.cancel();
   }
 
   void _dragUpdate(DragUpdateDetails details) {
     if (_menuOpen || _loading || _controller == null) return;
+    final max = _gestureLeft ? 1.0 : kMaxPlayerVolume;
     final value =
         (_gestureValue +
                 (_gestureStartY - details.localPosition.dy) /
-                    (_playerSize.height * .65))
-            .clamp(0.0, 1.0);
+                    (_playerSize.height * .65) *
+                    max)
+            .clamp(0.0, max);
     if (_gestureLeft) {
       _brightness = value;
       _brightnessChanged = true;
@@ -824,8 +825,13 @@ class _NativePlayerViewState extends State<NativePlayerView>
         );
       }
     } else {
+      if ((_volume > 1.0) != (value > 1.0)) {
+        unawaited(HapticFeedback.selectionClick());
+      }
       _volume = value;
-      unawaited(_controller!.setVolume(value));
+      unawaited(
+        setPlayerVolume(_controller!, value).catchError((Object _) {}),
+      );
     }
     _showFeedback(
       '${_gestureLeft ? 'Brightness' : 'Volume'} ${(value * 100).round()}%',
