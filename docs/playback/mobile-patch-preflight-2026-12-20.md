@@ -4,9 +4,17 @@ Status: **not published**.
 
 ## Blocking authentication
 
-`shorebird account whoami --json` and `shorebird releases list --json` both failed with exit 70. The Shorebird auth service rejected the stored credentials with `invalid_grant` (invalid or expired refresh token). The user must complete `shorebird login` on this Mac. No account token was read or printed, and no patch/release upload was attempted.
+`shorebird account whoami --json` and `shorebird releases list --json` both failed with exit 70. The Shorebird auth service rejected the stored credentials with `invalid_grant` (invalid or expired refresh token). Local publication requires the user to complete `shorebird login` on this Mac, unless the existing Codemagic route is used instead. No account token was read or printed, and no patch/release upload was attempted.
 
 The installed CLI bootstrapped successfully and reports version 1.6.138. No native/asset compatibility override was used. Current source version is `1.1.1+13`; prior deployment notes mention `1.1.0+12` and `1.1.1+13`, but live target inventory could not be fetched while unauthenticated. Those old notes are not proof of the current release inventory.
+
+## Codemagic alternative verified
+
+The user confirmed the configured include pattern is `v*-p*`. Authoritative remote tags include `v1.0.4+10-p1` and `v1.0.4+10-p2`. GitHub's check-runs API confirms commit `74239bb02975d1c5379ac3fa4733ced47bf1b595` (the p2 tag) completed the Codemagic `Patch` check successfully. Remote main `2e280a24d52d86b82e666af58286bd95fb850c49` has a successful `Release` check.
+
+This establishes the historical CI route, not the current workflow's target release, commands, credentials, native-diff handling, or publication track. No workflow YAML exists in the repository. The existing Codemagic settings tab could not be inspected: browser automation is disconnected, AppleScript JavaScript is disabled, and screen access raised an OS permission dialog that was not approved. Local authentication is an alternative, not a requirement if authenticated Codemagic configuration becomes accessible.
+
+Do not tag current HEAD blindly: compared with remote main, it contains 23 mobile/config files changed, including unrelated premium-account behavior and a different player dependency declaration. No tag was created or pushed. Resume through authenticated CI inspection or local Shorebird login, then establish a clean compatible source before triggering publication.
 
 ## Compatibility and scope
 
