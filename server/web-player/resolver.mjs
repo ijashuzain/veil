@@ -110,8 +110,16 @@ export async function resolve(input) {
     }
     const cookies = await context.cookies(url);
     if (cookies.length) headers.cookie = cookies.map(c => `${c.name}=${c.value}`).join('; ');
-    return { url, headers, provider: input.provider, resolvedAt: Date.now() };
-  } finally { clearTimeout(hardDeadline); await context.close().catch(() => {}); }
+    // Reuse the selected response, including its final URL for relative playlist links.
+    const initialPlaylist = Buffer.byteLength(capture.body, 'utf8') <= 4 * 1024 * 1024
+      ? { body: capture.body, url }
+      : null;
+    return { url, headers, provider: input.provider, resolvedAt: Date.now(), initialPlaylist };
+  } finally {
+    clearTimeout(hardDeadline);
+    // Keep browser activity stopped before handing credentials and playlist to a session.
+    await context.close().catch(() => {});
+  }
 }
 
 const CACHE_MS = 2 * 60000;
