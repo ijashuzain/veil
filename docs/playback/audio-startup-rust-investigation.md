@@ -24,6 +24,13 @@ Keep Flutter UI, Android Media3/ExoPlayer, and Apple AVPlayer. Fix playlist capt
 
 The 400 ms grace is deliberately bounded. It does not reconstruct an undisclosed master, recover languages absent from the source, or guarantee a master that arrives later. VixSrc still explicitly requires a master. A blanket master requirement for every provider would break legitimate media-playlist-only sources.
 
+## Native audio fixes
+
+- Android no longer offers tracks reported unsupported by the current decoder. Selection validates the original 64-bit index before narrowing it, rejects unsupported tracks, and explicitly re-enables the audio track type.
+- Android's Dart adapter now waits for the requested audio track ID rather than treating any audio-change event as completion. A local completer and identity-checked cleanup prevent an older selection from clearing a newer pending operation.
+- Apple enumeration omits unplayable media options while preserving their original selection indices and prefers the extended language tag when available. Missing player items and invalid/unplayable selection IDs return explicit Flutter errors rather than assertions or silent no-ops.
+- These are platform correctness fixes, not proof that the particular Ramayana source contains additional languages. Apple discovery still uses the existing synchronous Pigeon API, so this patch does not claim to eliminate every possible metadata-readiness issue.
+
 ## Where startup time goes
 
 | Stage | What can delay it | Appropriate remedy |
@@ -53,9 +60,18 @@ Rust HTTP clients support async I/O and pooling. That does not eliminate CDN lat
 
 If a Rust component becomes warranted, expose a narrow asynchronous interface for resolving a source and returning URL, headers, expiry and metadata. Keep credentials out of logs, retain cancellation/timeouts, and leave actual playback on the existing native engines. Do not route every video frame or segment through Dart FFI. No Rust dependency or prototype is added in this fix.
 
+## Checks completed
+
+- `flutter pub get` restored the missing local package configuration without tracked dependency changes.
+- Focused `flutter analyze --no-pub` across the native player feature and changed Android Dart adapter passed with no issues.
+- Extracted capture JavaScript passed `node --check`. Changed capture Dart files passed the formatting check. `git diff --check` passed.
+- `flutter build ios --simulator --debug --no-pub` passed and produced `build/ios/iphonesimulator/Runner.app`. Regenerating Flutter build configuration and running pod install resolved the initial direct-Xcode missing-module/stale-path failure. This is compilation, not a playback acceptance run.
+- Android native compilation was attempted but blocked by a Gradle 8.14 distribution download timeout. Android Java changes remain uncompiled in this session.
+- Repaired a missing `VideoPlayerPlatform` import in the user's existing untracked `volume_boost.dart`. Existing volume work remains uncommitted, separate from the audio/startup commits.
+
 ## Acceptance work still needed
 
-No simulator was booted during the initial runtime availability check. The exact Ramayana identity, selected player and upstream audio availability were not established. Static analysis cannot prove that a provider currently serves multiple languages.
+No simulator was booted during the initial runtime availability check. A physical iPhone was subsequently detected but was not modified or used for playback. The exact Ramayana identity, selected player and upstream audio availability were not established. Static analysis cannot prove that a provider currently serves multiple languages.
 
 For an actual device acceptance run, record the title's numeric identity, selected player, OS, and cold/warm start condition. Measure play tap to resolved source, initialized controller, and first rendered frame. Inspect the chosen master for audio groups without saving signed URLs or cookies. Confirm every advertised supported language switches audibly, seek/resume preserves playback, and replay/episode change cancels stale work. Compare distributions rather than promising a speedup from one run.
 
