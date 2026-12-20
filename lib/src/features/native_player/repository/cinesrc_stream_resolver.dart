@@ -25,6 +25,7 @@ class CineSrcStreamResolver implements StreamResolver {
   Completer<ResolvedStream>? _result;
   bool _disposed = false;
   bool _accepting = false;
+  bool _masterCaptured = false;
   Future<void>? _runFuture;
   Future<void>? _closing;
 
@@ -69,7 +70,7 @@ class CineSrcStreamResolver implements StreamResolver {
           entryUrl.replace(
             queryParameters: {
               ...entryUrl.queryParameters,
-              'autoplay': 'false',
+              'autoplay': 'true',
               'muted': 'true',
             },
           ),
@@ -202,6 +203,16 @@ class CineSrcStreamResolver implements StreamResolver {
                 !(data['playlist'] as String).contains('#EXT-X-STREAM-INF:')) {
               return null;
             }
+            if (format == NativeStreamFormat.hls) {
+              if ((data['playlist'] as String).contains('#EXT-X-STREAM-INF:')) {
+                _masterCaptured = true;
+              } else {
+                // Give an in-flight master a bounded head start to retain audio groups.
+                await Future<void>.delayed(const Duration(milliseconds: 400));
+                if (_masterCaptured) return null;
+              }
+            }
+            if (_disposed || _accepting || result.isCompleted) return null;
             _accepting = true;
             try {
               final nativeUrl =

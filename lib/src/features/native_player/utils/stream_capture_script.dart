@@ -4,6 +4,7 @@ const nativeStreamCaptureScript = r'''
   window.__veilStreamCapture = true;
   const pending = [];
   const seen = new Set();
+  const directSeen = new Set();
   const subtitles = new Map();
   const subtitleRequests = [];
   function collectSubtitles(value, depth) {
@@ -85,8 +86,8 @@ const nativeStreamCaptureScript = r'''
       // VidRock's signed playlist URLs have no extension; Dart validates their body.
        const extensionlessHls = (location.hostname === 'vidrock.net' || window.__veilRequireHlsMaster) &&
         /^https:\/\//.test(url) && !/\.(mp4|webm|mov)(?:[?#]|$)/i.test(url);
-       if(/^https:\/\//.test(url) && (/\.m3u8(?:[?#]|$)/i.test(url) || extensionlessHls || window.__veilCaptureNativeMedia) && !seen.has(url) && window.flutter_inappwebview) {
-        seen.add(url);
+       if(/^https:\/\//.test(url) && (/\.m3u8(?:[?#]|$)/i.test(url) || extensionlessHls || window.__veilCaptureNativeMedia) && !seen.has(url) && !directSeen.has(url) && window.flutter_inappwebview) {
+        directSeen.add(url);
         window.flutter_inappwebview.callHandler('veilResolvedStream',{url,direct:true,referer:location.href,userAgent:navigator.userAgent,subtitles:Array.from(subtitles.values())});
       }
     });
