@@ -73,8 +73,9 @@ export async function resolve(input) {
       if (!response.ok() || (!/mpegurl/i.test(response.headers()['content-type'] || '') && !/\.m3u8(?:[?#]|$)|\/api\/playlist\//i.test(response.url()))) return;
       (async () => {
         const body = await response.text();
+        const capturedAt = Date.now();
         if (body.length <= 4 * 1024 * 1024 && body.trimStart().startsWith('#EXTM3U')) {
-          candidates.set(response.url(), { body, headers: await response.request().allHeaders() });
+          candidates.set(response.url(), { body, capturedAt, headers: await response.request().allHeaders() });
           wake();
         }
       })().catch(() => {});
@@ -110,11 +111,11 @@ export async function resolve(input) {
     }
     const cookies = await context.cookies(url);
     if (cookies.length) headers.cookie = cookies.map(c => `${c.name}=${c.value}`).join('; ');
-    // Reuse the selected response, including its final URL for relative playlist links.
-    const initialPlaylist = Buffer.byteLength(capture.body, 'utf8') <= 4 * 1024 * 1024
-      ? { body: capture.body, url }
-      : null;
-    return { url, headers, provider: input.provider, resolvedAt: Date.now(), initialPlaylist };
+    // Retain only bounded master/VOD documents, never a changing live media playlist.
+    const playlist = Buffer.byteLength(capture.body, 'utf8') <= 256 * 1024
+      && /(?:^|\n)#EXT-X-(?:STREAM-INF:|ENDLIST(?:\r?\n|$))/.test(capture.body)
+      ? capture.body : null;
+    return { url, headers, provider: input.provider, resolvedAt: Date.now(), playlist, playlistCapturedAt: playlist === null ? null : capture.capturedAt };
   } finally {
     clearTimeout(hardDeadline);
     // Keep browser activity stopped before handing credentials and playlist to a session.
