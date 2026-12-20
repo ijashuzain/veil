@@ -1482,20 +1482,18 @@ packages:
     source: hosted
     version: "2.14.1"
   video_player_android:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: video_player_android
-      sha256: d27054dea34d748a44f06d433a57005d2aac69944485b0abbaed3303dbcfa3f1
-      url: "https://pub.dev"
-    source: hosted
+      path: "packages/video_player_android"
+      relative: true
+    source: path
     version: "2.12.2"
   video_player_avfoundation:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: video_player_avfoundation
-      sha256: "4f8a845173377ab250a50f9b9dfe4a43500cc76a7c49dd8410d02d8fc29dfd8b"
-      url: "https://pub.dev"
-    source: hosted
+      path: "packages/video_player_avfoundation"
+      relative: true
+    source: path
     version: "2.12.1"
   video_player_platform_interface:
     dependency: "direct main"
