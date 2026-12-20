@@ -73,6 +73,8 @@ If a Rust component becomes warranted, expose a narrow asynchronous interface fo
 
 No simulator was booted during the initial runtime availability check. A physical iPhone was subsequently detected but was not modified or used for playback. The exact Ramayana identity, selected player and upstream audio availability were not established. Static analysis cannot prove that a provider currently serves multiple languages.
 
+The exact failing source cannot be identified from this checkout: a repository-wide search found no Ramayana identity or playback record. A read-only production `/veil-player/health` request returned HTTP 200 with CineSrc and VidRock advertised, but that proves only service health, not authenticated resolution or media availability. The local workspace does not resolve an installed `playwright` dependency for the existing backend verification utility. Public title metadata contains multiple Ramayana films, so selecting one and a provider arbitrarily would not reproduce the reported failure. No user session was accessed, premium account created, or authorization bypass attempted.
+
 For an actual device acceptance run, record the title's numeric identity, selected player, OS, and cold/warm start condition. Measure play tap to resolved source, initialized controller, and first rendered frame. Inspect the chosen master for audio groups without saving signed URLs or cookies. Confirm every advertised supported language switches audibly, seek/resume preserves playback, and replay/episode change cancels stale work. Compare distributions rather than promising a speedup from one run.
 
 No tests are added or run by default under this repository's global policy. No production service restart or app deployment is implied by local changes.
